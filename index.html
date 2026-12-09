@@ -538,6 +538,19 @@ tr[onclick]:hover { background: var(--bg3); }
 .acc-good-box   { background: rgba(34,230,168,.06) !important; border-color: rgba(34,230,168,.25) !important; }
 @media (max-width: 800px) { .acc-stat-hero { grid-template-columns: repeat(2,1fr); } }
 .acc-pc:hover { border-color: var(--border2) !important; transform: translateY(-1px); }
+.sc-grid { width: 100%; border-collapse: separate; border-spacing: 6px; table-layout: fixed; }
+.sc-grid th { font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); text-align: center; padding: 4px; }
+.sc-rowlbl { font-size: 11px; font-weight: 700; width: 92px; }
+.sc-cell { border-radius: 10px; padding: 10px 6px; text-align: center; background: var(--bg3); border: 1px solid var(--border); }
+.sc-cell.sc-best { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.sc-cell.sc-empty { color: var(--dim); }
+.sc-main { font-size: 14px; font-weight: 800; }
+.sc-sub { font-size: 9.5px; color: var(--muted); margin-top: 3px; }
+.sc-mx-row { display: grid; grid-template-columns: 78px repeat(4, 1fr) 62px; gap: 6px; align-items: center; margin-bottom: 6px; }
+.sc-mx-lbl { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); text-align: center; }
+.sc-mx-ent { font-size: 11px; font-weight: 700; }
+.sc-inp { padding: 7px 6px; text-align: center; font-size: 12px; }
+.sc-chk { display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
 </style>
 </head>
 <body>
@@ -549,6 +562,7 @@ tr[onclick]:hover { background: var(--bg3); }
     <button class="ntab"     onclick="go('checklist',this)">Checklist</button>
     <button class="ntab"     onclick="go('journal',this)">Journal</button>
     <button class="ntab"     onclick="go('backtest',this)">Backtest</button>
+    <button class="ntab" onclick="go('scalp',this)">Scalping</button>
     <button class="ntab"     onclick="go('stats',this)">Stats</button>
     <button class="ntab"     onclick="go('calendar',this)">Calendrier</button>
   </nav>
@@ -1012,6 +1026,39 @@ tr[onclick]:hover { background: var(--bg3); }
 <!-- ══════════════════════════════════════════
      STATS
 ══════════════════════════════════════════ -->
+<div class="page" id="page-scalp">
+  <div class="sh">
+    <div class="sh-title">Scalping — Backtest</div>
+    <div class="flex" style="gap:8px">
+      <button class="btn btn-ghost btn-sm" onclick="exportScalps()">⬇ Export</button>
+      <button class="btn btn-primary btn-sm" onclick="openScalp()">+ Ajouter</button>
+    </div>
+  </div>
+  <div class="g4" id="sc-summary" style="margin-bottom:16px"></div>
+  <div class="card" style="margin-bottom:16px">
+    <div class="flex" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+      <div class="label">Comparaison des combinaisons Entrée × TP</div>
+      <div class="flex" style="gap:6px;flex-wrap:wrap" id="sc-metric-pills"></div>
+    </div>
+    <div class="flex" style="gap:8px;flex-wrap:wrap;margin-bottom:10px">
+      <select class="fs" id="sc-f-actif" onchange="renderScalp()" style="width:auto"><option value="">Tous les actifs</option><option value="DJ30">DJ30</option><option value="NAS100">NAS100</option><option value="SP500">SP500</option><option value="DAX">DAX</option></select>
+      <select class="fs" id="sc-f-sens" onchange="renderScalp()" style="width:auto"><option value="">Vente + Achat</option><option value="Vente">Ventes</option><option value="Achat">Achats</option></select>
+      <select class="fs" id="sc-f-fvg" onchange="renderScalp()" style="width:auto"><option value="">FVG : tous</option><option value="oui">Avec FVG</option><option value="non">Sans FVG</option></select>
+    </div>
+    <div class="scroll" id="sc-matrix-view"></div>
+    <div class="c-muted" style="font-size:10px;margin-top:8px">Chaque case regroupe tous les trades où cette combinaison a été renseignée. ★ = meilleure combinaison selon la métrique choisie.</div>
+  </div>
+  <div class="card" style="margin-bottom:16px">
+    <div class="label" style="margin-bottom:10px">Classement des combinaisons</div>
+    <div class="scroll"><table><thead><tr><th>#</th><th>Entrée</th><th>TP</th><th>Trades</th><th>W / L / BE</th><th>Win rate</th><th>RR total</th><th>RR moyen</th><th>PF</th></tr></thead><tbody id="tbody-sc-rank"></tbody></table></div>
+  </div>
+  <div class="card">
+    <div class="label" style="margin-bottom:10px">Trades scalping</div>
+    <div class="scroll"><table><thead><tr><th>#</th><th>Date</th><th>Actif</th><th>Sens</th><th>Heure</th><th>Conditions</th><th>Meilleur RR</th><th>Notes</th><th></th></tr></thead><tbody id="tbody-scalp"></tbody></table></div>
+    <div class="empty" id="empty-scalp"><div class="empty-icon">—</div><div class="empty-text">Aucun trade scalping enregistré</div></div>
+  </div>
+</div>
+
 <div class="page" id="page-stats">
   <div class="sh" style="flex-wrap:wrap;gap:8px">
     <div class="sh-title">Statistiques</div>
@@ -1236,6 +1283,53 @@ tr[onclick]:hover { background: var(--bg3); }
 <!-- ══════════════════════════════════════════
      MODAL AJOUT / MODIF COMPTE
 ══════════════════════════════════════════ -->
+<div class="mo" id="m-scalp">
+  <div class="modal">
+    <div class="modal-hdr">
+      <span class="modal-title" id="sc-title">Nouveau trade scalping</span>
+      <button class="modal-close" onclick="closeScalp()">&#x2715;</button>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+      <div class="fg"><label class="fl">Date *</label><input type="date" class="fi" id="sc-date"></div>
+      <div class="fg"><label class="fl">Actif</label>
+        <select class="fs" id="sc-actif">
+          <option value="DJ30">DJ30 — Dow Jones</option>
+          <option value="NAS100">NAS100 — Nasdaq</option>
+          <option value="SP500">SP500 — S&amp;P 500</option>
+          <option value="DAX">DAX</option>
+        </select>
+      </div>
+      <div class="fg"><label class="fl">Sens</label>
+        <select class="fs" id="sc-sens" onchange="scSensChanged()">
+          <option value="Vente">Vente (prise de liq High)</option>
+          <option value="Achat">Achat (prise de liq Low)</option>
+        </select>
+      </div>
+      <div class="fg"><label class="fl">Heure</label><input type="time" class="fi" id="sc-heure"></div>
+    </div>
+    <div class="fg" style="margin-top:4px"><label class="fl">Conditions du setup</label>
+      <div class="flex" style="gap:16px;flex-wrap:wrap">
+        <label class="sc-chk"><input type="checkbox" id="sc-liq" checked><span id="sc-lbl-liq">Prise de liq High M15</span></label>
+        <label class="sc-chk"><input type="checkbox" id="sc-mss" checked><span>MSS M1</span></label>
+        <label class="sc-chk"><input type="checkbox" id="sc-fvg" checked><span>FVG laissé</span></label>
+      </div>
+    </div>
+    <div class="fg"><label class="fl">RR par combinaison (Entrée × TP)</label>
+      <div id="sc-matrix"></div>
+      <div class="c-muted" style="font-size:10px;margin-top:6px">Laisse vide si l'entrée n'a pas été touchée (ou OB absent). Entre -1 si le SL a été touché, ou le RR obtenu si le TP a été atteint. Le bouton SL met toute la ligne à -1, le bouton ✕ la vide.</div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+      <div class="fg"><label class="fl">Screenshot M15</label><input type="url" class="fi" id="sc-ss15" placeholder="https://tradingview.com/x/..."></div>
+      <div class="fg"><label class="fl">Screenshot M1</label><input type="url" class="fi" id="sc-ss1" placeholder="https://tradingview.com/x/..."></div>
+    </div>
+    <div class="fg"><label class="fl">Commentaire</label><textarea class="fta" id="sc-com" placeholder="Ce que tu retiens de ce trade..."></textarea></div>
+    <div class="flex" style="justify-content:flex-end;gap:8px;margin-top:12px">
+      <button class="btn btn-ghost" onclick="closeScalp()">Annuler</button>
+      <button class="btn btn-primary" onclick="saveScalp()">Enregistrer</button>
+    </div>
+  </div>
+</div>
+
 <div class="mo" id="m-account">
   <div class="modal">
     <div class="modal-hdr">
@@ -1382,6 +1476,7 @@ function go(name, btn) {
   }
   if (name === 'journal')   renderJ();
   if (name === 'backtest')  renderBT();
+  if (name === 'scalp' && typeof renderScalp === 'function') renderScalp();
   if (name === 'stats')     renderStats();
   if (name === 'calendar')  { renderCal(); loadEcoCal(); }
   updateTheme();
@@ -3074,8 +3169,10 @@ async function initSync() {
   }
   await syncFromRemote();
   await syncAccountsFromRemote();
+  if (typeof syncScalpsFromRemote === 'function') await syncScalpsFromRemote(true);
   subscribeRealtime();
   subscribeAccountsRealtime();
+  if (typeof subscribeScalpsRealtime === 'function') subscribeScalpsRealtime();
 }
 
 // ─── INIT ─────────────────────────────────────────────────────────
@@ -3083,6 +3180,326 @@ updateTheme();
 renderAccounts();
 renderJ();
 initSync();
+</script>
+<script>
+// ─── SCALPING (onglet séparé, indépendant du reste du dashboard) ───
+let scalps = [];
+try { scalps = JSON.parse(localStorage.getItem('theo_scalp') || '[]'); } catch (e) { scalps = []; }
+let editingScalpId = null;
+let scMetric = 'rrtot';
+const SC_ENT = [
+  { k: 'ote', l: 'Zone OTE' },
+  { k: 'ob',  l: 'OB' },
+  { k: 'l07', l: '0,7 du leg' },
+  { k: 'l05', l: '0,5 du leg' }
+];
+const SC_TP = [
+  { k: 'rr2',   l: '2 RR' },
+  { k: 'lm15',  l: 'Low M15' },
+  { k: 'liq15', l: 'Liq. M15' },
+  { k: 'lm1',   l: 'Low M1' }
+];
+function scTpLabel(tp, sens) { return sens === 'Achat' ? tp.l.replace('Low', 'High') : tp.l; }
+function scEsc(x) {
+  return String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function saveScalps() { localStorage.setItem('theo_scalp', JSON.stringify(scalps)); }
+function scNum(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const n = parseFloat(String(v).replace(',', '.'));
+  return isNaN(n) ? null : n;
+}
+function scCellId(e, t) { return 'sc-' + e + '-' + t; }
+
+function buildScalpMatrixInputs() {
+  const host = document.getElementById('sc-matrix');
+  if (!host || host.dataset.built) return;
+  host.dataset.built = '1';
+  let h = '<div class="sc-mx-row"><div></div>';
+  SC_TP.forEach(function (t) { h += '<div class="sc-mx-lbl" id="sc-hd-' + t.k + '">' + t.l + '</div>'; });
+  h += '<div></div></div>';
+  SC_ENT.forEach(function (e) {
+    h += '<div class="sc-mx-row"><div class="sc-mx-ent">' + e.l + '</div>';
+    SC_TP.forEach(function (t) {
+      h += '<input type="number" step="any" class="fi sc-inp" id="' + scCellId(e.k, t.k) + '" placeholder="—">';
+    });
+    h += '<div class="flex" style="gap:4px">'
+      + '<button type="button" class="btn btn-ghost btn-sm" style="padding:4px 7px" data-e="' + e.k + '" onclick="scFillRow(this.dataset.e, -1)">SL</button>'
+      + '<button type="button" class="btn btn-ghost btn-sm" style="padding:4px 7px" data-e="' + e.k + '" onclick="scFillRow(this.dataset.e, null)">✕</button>'
+      + '</div></div>';
+  });
+  host.innerHTML = h;
+}
+function scFillRow(e, v) {
+  SC_TP.forEach(function (t) { document.getElementById(scCellId(e, t.k)).value = (v === null ? '' : v); });
+}
+function scSensChanged() {
+  const sens = document.getElementById('sc-sens').value;
+  SC_TP.forEach(function (t) {
+    const el = document.getElementById('sc-hd-' + t.k);
+    if (el) el.textContent = scTpLabel(t, sens);
+  });
+  document.getElementById('sc-lbl-liq').textContent = sens === 'Achat' ? 'Prise de liq Low M15' : 'Prise de liq High M15';
+}
+function openScalp(id) {
+  buildScalpMatrixInputs();
+  const t = (id === undefined || id === null) ? null : scalps.find(function (x) { return x.id === id; });
+  editingScalpId = t ? t.id : null;
+  document.getElementById('sc-title').textContent = t ? 'Modifier le trade scalping' : 'Nouveau trade scalping';
+  document.getElementById('sc-date').value = t ? t.date : new Date().toISOString().split('T')[0];
+  document.getElementById('sc-actif').value = t ? t.actif : 'DAX';
+  document.getElementById('sc-sens').value = t ? t.sens : 'Vente';
+  document.getElementById('sc-heure').value = t ? (t.heure || '') : '';
+  document.getElementById('sc-liq').checked = t ? t.liq !== false : true;
+  document.getElementById('sc-mss').checked = t ? t.mss !== false : true;
+  document.getElementById('sc-fvg').checked = t ? t.fvg !== false : true;
+  SC_ENT.forEach(function (e) {
+    SC_TP.forEach(function (tp) {
+      const v = (t && t.m && t.m[e.k]) ? t.m[e.k][tp.k] : null;
+      document.getElementById(scCellId(e.k, tp.k)).value = (v === null || v === undefined) ? '' : v;
+    });
+  });
+  document.getElementById('sc-ss15').value = t ? (t.ssM15 || '') : '';
+  document.getElementById('sc-ss1').value = t ? (t.ssM1 || '') : '';
+  document.getElementById('sc-com').value = t ? (t.com || '') : '';
+  scSensChanged();
+  document.getElementById('m-scalp').classList.add('on');
+}
+function closeScalp() {
+  document.getElementById('m-scalp').classList.remove('on');
+  editingScalpId = null;
+}
+function saveScalp() {
+  const date = document.getElementById('sc-date').value;
+  if (!date) { alert("La date est obligatoire."); return; }
+  const m = {};
+  let filled = 0;
+  SC_ENT.forEach(function (e) {
+    m[e.k] = {};
+    SC_TP.forEach(function (tp) {
+      const v = scNum(document.getElementById(scCellId(e.k, tp.k)).value);
+      m[e.k][tp.k] = v;
+      if (v !== null) filled++;
+    });
+  });
+  if (!filled && !confirm("Aucun RR renseigné dans la matrice. Enregistrer quand même ?")) return;
+  const isEdit = editingScalpId !== null;
+  const id = isEdit ? editingScalpId : (scalps.length ? Math.max.apply(null, scalps.map(function (x) { return x.id; })) + 1 : 1);
+  const t = {
+    id: id,
+    date: date,
+    actif: document.getElementById('sc-actif').value,
+    sens: document.getElementById('sc-sens').value,
+    heure: document.getElementById('sc-heure').value,
+    liq: document.getElementById('sc-liq').checked,
+    mss: document.getElementById('sc-mss').checked,
+    fvg: document.getElementById('sc-fvg').checked,
+    m: m,
+    ssM15: document.getElementById('sc-ss15').value,
+    ssM1: document.getElementById('sc-ss1').value,
+    com: document.getElementById('sc-com').value
+  };
+  const idx = scalps.findIndex(function (x) { return x.id === id; });
+  if (idx !== -1) scalps[idx] = t; else scalps.push(t);
+  saveScalps();
+  pushScalp(t);
+  closeScalp();
+  renderScalp();
+}
+function delScalp(id) {
+  if (!confirm("Supprimer ce trade scalping ?")) return;
+  scalps = scalps.filter(function (x) { return x.id !== id; });
+  saveScalps();
+  deleteScalpRemote(id);
+  renderScalp();
+}
+function exportScalps() {
+  const blob = new Blob([JSON.stringify(scalps, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'scalping-' + new Date().toISOString().split('T')[0] + '.json';
+  a.click();
+}
+
+// ── Calculs ──
+function scAgg(vals) {
+  const n = vals.length;
+  if (!n) return null;
+  let tot = 0, pw = 0, pl = 0, w = 0, l = 0;
+  vals.forEach(function (v) {
+    tot += v;
+    if (v > 0) { w++; pw += v; } else if (v < 0) { l++; pl += -v; }
+  });
+  return { n: n, w: w, l: l, be: n - w - l, tot: tot, avg: tot / n, wr: w / n * 100, pf: pl > 0 ? pw / pl : (pw > 0 ? Infinity : 0) };
+}
+function scFiltered() {
+  const fa = document.getElementById('sc-f-actif');
+  const fs = document.getElementById('sc-f-sens');
+  const ff = document.getElementById('sc-f-fvg');
+  return scalps.filter(function (t) {
+    if (fa && fa.value && t.actif !== fa.value) return false;
+    if (fs && fs.value && t.sens !== fs.value) return false;
+    if (ff && ff.value === 'oui' && t.fvg === false) return false;
+    if (ff && ff.value === 'non' && t.fvg !== false) return false;
+    return true;
+  });
+}
+function scCombos(list) {
+  const out = [];
+  SC_ENT.forEach(function (e) {
+    SC_TP.forEach(function (tp) {
+      const vals = [];
+      list.forEach(function (t) {
+        const v = (t.m && t.m[e.k]) ? t.m[e.k][tp.k] : null;
+        if (v !== null && v !== undefined) vals.push(v);
+      });
+      out.push({ e: e, tp: tp, a: scAgg(vals) });
+    });
+  });
+  return out;
+}
+function scMetricVal(a) {
+  if (!a) return null;
+  if (scMetric === 'rrmoy') return a.avg;
+  if (scMetric === 'wr') return a.wr;
+  if (scMetric === 'pf') return Math.min(a.pf, 1e9);
+  return a.tot;
+}
+function scR2(v) { return Math.round(v * 100) / 100; }
+function scFmt(v) {
+  if (v === null) return '—';
+  if (scMetric === 'wr') return Math.round(v) + ' %';
+  if (scMetric === 'pf') return v >= 1e9 ? '∞' : String(scR2(v));
+  return (v > 0 ? '+' : '') + scR2(v) + ' R';
+}
+function scColor(v) {
+  if (v === null) return 'var(--muted)';
+  if (scMetric === 'wr') return 'var(--text)';
+  if (scMetric === 'pf') return v >= 1 ? 'var(--green)' : 'var(--red)';
+  return v > 0 ? 'var(--green)' : (v < 0 ? 'var(--red)' : 'var(--muted)');
+}
+function setScMetric(m) { scMetric = m; renderScalp(); }
+function scRRTxt(v) { return (v > 0 ? '+' : '') + scR2(v) + ' R'; }
+function scRRCol(v) { return v > 0 ? 'var(--green)' : (v < 0 ? 'var(--red)' : 'var(--muted)'); }
+
+// ── Affichage ──
+function renderScalp() {
+  const page = document.getElementById('page-scalp');
+  if (!page) return;
+  const list = scFiltered();
+  const combos = scCombos(list);
+  const fs = document.getElementById('sc-f-sens');
+  const sensF = fs ? fs.value : '';
+  const tpHead = function (tp) { return scTpLabel(tp, sensF); };
+  const pills = [['rrtot', 'RR total'], ['rrmoy', 'RR moyen'], ['wr', 'Win rate'], ['pf', 'Profit factor']];
+  let metricName = 'RR total';
+  document.getElementById('sc-metric-pills').innerHTML = pills.map(function (p) {
+    if (scMetric === p[0]) metricName = p[1];
+    return '<button class="btn btn-sm ' + (scMetric === p[0] ? 'btn-primary' : 'btn-ghost') + '" data-m="' + p[0] + '" onclick="setScMetric(this.dataset.m)">' + p[1] + '</button>';
+  }).join('');
+
+  let best = null;
+  combos.forEach(function (c) {
+    if (!c.a) return;
+    if (best === null || scMetricVal(c.a) > scMetricVal(best.a)) best = c;
+  });
+
+  const stat = function (val, lbl, color) {
+    return '<div class="stat-box"><div class="stat-val mono"' + (color ? ' style="color:' + color + '"' : '') + '>' + val + '</div><div class="stat-lbl">' + lbl + '</div></div>';
+  };
+  document.getElementById('sc-summary').innerHTML =
+    stat(list.length, 'Trades', '') +
+    stat('<span style="font-size:13px">' + (best ? best.e.l + ' + ' + tpHead(best.tp) : '—') + '</span>', 'Meilleure combinaison (' + metricName + ')', '') +
+    stat(best ? scRRTxt(best.a.tot) : '—', 'RR total (meilleure)', best ? scRRCol(best.a.tot) : '') +
+    stat(best ? Math.round(best.a.wr) + ' %' : '—', 'Win rate (meilleure)', '');
+
+  let h = '<table class="sc-grid"><thead><tr><th></th>';
+  SC_TP.forEach(function (tp) { h += '<th>' + tpHead(tp) + '</th>'; });
+  h += '</tr></thead><tbody>';
+  SC_ENT.forEach(function (e, ei) {
+    h += '<tr><td class="sc-rowlbl">' + e.l + '</td>';
+    SC_TP.forEach(function (tp, ti) {
+      const c = combos[ei * SC_TP.length + ti];
+      if (!c.a) { h += '<td><div class="sc-cell sc-empty">—</div></td>'; return; }
+      const v = scMetricVal(c.a);
+      const col = scColor(v);
+      h += '<td><div class="sc-cell' + (c === best ? ' sc-best' : '') + '" style="border-left:3px solid ' + col + '">'
+        + '<div class="mono sc-main" style="color:' + col + '">' + scFmt(v) + (c === best ? ' ★' : '') + '</div>'
+        + '<div class="sc-sub">' + c.a.n + ' trade' + (c.a.n > 1 ? 's' : '') + ' · WR ' + Math.round(c.a.wr) + ' %</div></div></td>';
+    });
+    h += '</tr>';
+  });
+  h += '</tbody></table>';
+  document.getElementById('sc-matrix-view').innerHTML = list.length ? h : '<div class="c-muted" style="padding:16px;text-align:center">Aucun trade à analyser</div>';
+
+  const ranked = combos.filter(function (c) { return c.a; }).sort(function (x, y) { return scMetricVal(y.a) - scMetricVal(x.a); });
+  document.getElementById('tbody-sc-rank').innerHTML = ranked.length ? ranked.map(function (c, i) {
+    const a = c.a;
+    return '<tr><td class="mono">' + (i + 1) + '</td><td>' + c.e.l + '</td><td>' + tpHead(c.tp) + '</td><td class="mono">' + a.n + '</td>'
+      + '<td class="mono">' + a.w + ' / ' + a.l + ' / ' + a.be + '</td><td class="mono">' + Math.round(a.wr) + ' %</td>'
+      + '<td class="mono" style="color:' + scRRCol(a.tot) + ';font-weight:800">' + scRRTxt(a.tot) + '</td>'
+      + '<td class="mono" style="color:' + scRRCol(a.avg) + '">' + scRRTxt(a.avg) + '</td>'
+      + '<td class="mono">' + (a.pf === Infinity ? '∞' : scR2(a.pf)) + '</td></tr>';
+  }).join('') : '<tr><td colspan="9" class="c-muted" style="text-align:center;padding:14px">Aucune donnée</td></tr>';
+
+  const rows = scalps.slice().sort(function (x, y) { return (y.date + String(y.id).padStart(6, '0')).localeCompare(x.date + String(x.id).padStart(6, '0')); });
+  document.getElementById('tbody-scalp').innerHTML = rows.map(function (t) {
+    let mx = null;
+    SC_ENT.forEach(function (e) { SC_TP.forEach(function (tp) {
+      const v = (t.m && t.m[e.k]) ? t.m[e.k][tp.k] : null;
+      if (v !== null && v !== undefined && (mx === null || v > mx)) mx = v;
+    }); });
+    const conds = (t.liq === false ? '<span class="badge b-sl">sans liq</span> ' : '') + (t.mss === false ? '<span class="badge b-sl">sans MSS</span> ' : '') + (t.fvg === false ? '<span class="badge b-sl">sans FVG</span>' : '');
+    const ssl = t.ssM15 || t.ssM1;
+    const ss = ssl ? '<a href="' + scEsc(ssl) + '" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--accent);text-decoration:none;font-size:11px">Capture</a> ' : '';
+    const note = t.com ? scEsc(t.com.length > 40 ? t.com.slice(0, 40) + '…' : t.com) : '';
+    return '<tr style="cursor:pointer" onclick="openScalp(' + t.id + ')">'
+      + '<td class="mono">' + t.id + '</td><td class="mono">' + scEsc(t.date) + '</td><td>' + scEsc(t.actif) + '</td>'
+      + '<td style="font-weight:700;color:' + (t.sens === 'Achat' ? 'var(--green)' : 'var(--red)') + '">' + scEsc(t.sens) + '</td>'
+      + '<td class="mono">' + scEsc(t.heure || '') + '</td><td>' + (conds || '<span class="c-muted">complet</span>') + '</td>'
+      + '<td class="mono" style="color:' + (mx === null ? 'var(--muted)' : scRRCol(mx)) + '">' + (mx === null ? '—' : scRRTxt(mx)) + '</td>'
+      + '<td style="font-size:11px;color:var(--muted)">' + ss + note + '</td>'
+      + '<td><button class="btn-icon" onclick="event.stopPropagation();delScalp(' + t.id + ')">✕</button></td></tr>';
+  }).join('');
+  document.getElementById('empty-scalp').style.display = scalps.length ? 'none' : 'block';
+}
+
+// ── Synchro Supabase (table scalp_trades) ──
+async function pushScalp(t) {
+  try {
+    const r = await sb.from('scalp_trades').upsert({ id: t.id, data: t });
+    if (r.error) console.warn('Supabase scalp upsert échoué :', r.error.message);
+  } catch (e) { console.warn('Supabase scalp upsert échoué :', e.message); }
+}
+async function deleteScalpRemote(id) {
+  try {
+    const r = await sb.from('scalp_trades').delete().eq('id', id);
+    if (r.error) console.warn('Supabase scalp delete échoué :', r.error.message);
+  } catch (e) { console.warn('Supabase scalp delete échoué :', e.message); }
+}
+async function syncScalpsFromRemote(pushLocal) {
+  try {
+    if (pushLocal && scalps.length) {
+      const r0 = await sb.from('scalp_trades').upsert(scalps.map(function (t) { return { id: t.id, data: t }; }));
+      if (r0.error) throw r0.error;
+    }
+    const r = await sb.from('scalp_trades').select('*').order('id', { ascending: true });
+    if (r.error) throw r.error;
+    scalps = r.data.map(function (row) { return row.data; });
+    saveScalps();
+    const pg = document.getElementById('page-scalp');
+    if (pg && pg.classList.contains('on')) renderScalp();
+  } catch (e) { console.warn('Sync scalping échoué (données locales conservées) :', e.message || e); }
+}
+let _scRt = null;
+function subscribeScalpsRealtime() {
+  if (_scRt) return;
+  try {
+    _scRt = sb.channel('scalp-changes')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'scalp_trades' }, function () { syncScalpsFromRemote(false); })
+      .subscribe();
+  } catch (e) { console.warn('Realtime scalping indisponible :', e.message); }
+}
 </script>
 </body>
 </html>
