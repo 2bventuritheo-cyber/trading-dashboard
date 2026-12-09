@@ -537,6 +537,7 @@ tr[onclick]:hover { background: var(--bg3); }
 .acc-danger-box { background: rgba(255,92,122,.06) !important; border-color: rgba(255,92,122,.25) !important; }
 .acc-good-box   { background: rgba(34,230,168,.06) !important; border-color: rgba(34,230,168,.25) !important; }
 @media (max-width: 800px) { .acc-stat-hero { grid-template-columns: repeat(2,1fr); } }
+.acc-pc:hover { border-color: var(--border2) !important; transform: translateY(-1px); }
 </style>
 </head>
 <body>
@@ -2456,20 +2457,38 @@ function renderAccPeriodListHTML(s, period) {
   const keys = Object.keys(groups).sort().reverse();
   const rows = keys.map(k => {
     const g = groups[k];
-    const wins = g.trades.filter(t => t.statut === 'TP').length;
-    const loss = g.trades.filter(t => t.statut === 'SL').length;
+    const n = g.trades.length;
+    const wins = g.trades.filter(t => t.rrr > 0).length;
+    const loss = g.trades.filter(t => t.rrr < 0).length;
+    const be = n - wins - loss;
+    const rr = g.trades.reduce((acc, t) => acc + (parseFloat(t.rrr) || 0), 0);
+    const rrR = Math.round(rr * 100) / 100;
+    const wr = n ? Math.round(wins / n * 100) : 0;
+    const col = g.pnl > 0 ? 'var(--green)' : g.pnl < 0 ? 'var(--red)' : 'var(--muted)';
+    const rrCol = rrR > 0 ? 'var(--green)' : rrR < 0 ? 'var(--red)' : 'var(--muted)';
     const lbl = period === 'month'
       ? (() => { const [y, m] = k.split('-'); return MN[parseInt(m) - 1] + ' ' + y; })()
       : (() => { const [y, w] = k.split('-S'); return 'Semaine ' + w + ' — ' + y; })();
-    return `<div onclick="showAccPeriodTrades('${k}','${period}',event)" style="display:flex;justify-content:space-between;align-items:center;padding:12px 14px;border-radius:8px;background:var(--bg3);border:1px solid var(--border);margin-bottom:6px;cursor:pointer;transition:border-color .15s" onmouseover="this.style.borderColor='var(--border2)'" onmouseout="this.style.borderColor='var(--border)'">
-      <div>
-        <div style="font-size:12px;font-weight:700">${lbl}</div>
-        <div style="font-size:10px;color:var(--muted);margin-top:2px">${g.trades.length} trade${g.trades.length > 1 ? 's' : ''} · ${wins}W / ${loss}L</div>
-      </div>
-      <div class="mono" style="font-size:14px;font-weight:800;color:${g.pnl > 0 ? 'var(--green)' : g.pnl < 0 ? 'var(--red)' : 'var(--muted)'}">${g.pnl > 0 ? '+' : ''}${fmtUSD(g.pnl)}</div>
-    </div>`;
+    const pct = x => (n ? (x / n * 100) : 0) + '%';
+    const box = (val, lab) => '<div style="flex:1;background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:7px 10px;text-align:center"><div class="mono" style="font-size:13px;font-weight:800">' + val + '</div><div class="label" style="margin-top:2px;font-size:9px">' + lab + '</div></div>';
+    return '<div class="acc-pc" data-k="' + k + '" data-p="' + period + '" onclick="showAccPeriodTrades(this.dataset.k,this.dataset.p,event)" style="padding:14px 16px 12px;border-radius:12px;background:var(--bg3);border:1px solid var(--border);border-left:3px solid ' + col + ';margin-bottom:8px;cursor:pointer;transition:all .15s">'
+      + '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px">'
+      + '<div><div style="font-size:14px;font-weight:700">' + lbl + '</div><div style="font-size:10px;color:var(--muted);margin-top:2px">' + n + ' trade' + (n > 1 ? 's' : '') + '</div></div>'
+      + '<div class="mono" style="font-size:20px;font-weight:800;color:' + col + '">' + (g.pnl > 0 ? '+' : '') + fmtUSD(g.pnl) + '</div>'
+      + '</div>'
+      + '<div style="display:flex;gap:8px;margin-top:12px">'
+      + box('<span style="color:' + rrCol + '">' + (rrR > 0 ? '+' : '') + rrR + ' R</span>', 'RR total')
+      + box(wr + ' %', 'Win rate')
+      + box('<span style="color:var(--green)">' + wins + 'W</span> <span style="color:var(--muted)">' + be + 'BE</span> <span style="color:var(--red)">' + loss + 'L</span>', 'Résultats')
+      + '</div>'
+      + '<div style="display:flex;height:5px;border-radius:3px;overflow:hidden;margin-top:12px;background:var(--bg2)">'
+      + '<div style="width:' + pct(wins) + ';background:var(--green)"></div>'
+      + '<div style="width:' + pct(be) + ';background:var(--dim)"></div>'
+      + '<div style="width:' + pct(loss) + ';background:var(--red)"></div>'
+      + '</div>'
+      + '</div>';
   }).join('');
-  return `<div style="max-height:340px;overflow-y:auto">${rows}</div>`;
+  return '<div style="max-height:460px;overflow-y:auto;padding-right:2px">' + rows + '</div>';
 }
 
 function pnlByIdFromStats(s) {
