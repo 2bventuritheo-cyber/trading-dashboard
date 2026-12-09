@@ -1129,7 +1129,7 @@ tr[onclick]:hover { background: var(--bg3); }
 
   <div class="card mt">
     <div class="label" style="margin-bottom:12px">Par Session <span class="c-muted" style="font-size:11px;font-weight:400">— meilleure session en vert</span></div>
-    <table><thead><tr><th>Session</th><th>N</th><th>WR</th><th>RR moy</th><th>RR cum</th></tr></thead>
+    <table><thead><tr><th>Session</th><th>N</th><th>WR</th><th>RR moy</th><th>RR cum</th><th>Gain $</th></tr></thead>
     <tbody id="s-sess"></tbody></table>
   </div>
 
@@ -2152,7 +2152,1514 @@ function renderStats() {
     const SS = [['London','Londres'],['NY','New York'],['Asian','Asiatique'],['','Aucune']];
     const rows = SS.map(p => { const t = list.filter(x => (x.kz || '') === p[0]); return {n:p[1], sv:cs(t)}; });
     const best = rows.filter(r => r.sv.total >= 1).sort((a,b) => b.sv.rrMoy - a.sv.rrMoy)[0];
-    document.getElementById('s-sess').innerHTML = rows.map(r => `<tr><td class="fw7">${r.n}${best && r === best ? ' <span class="c-green">★</span>' : ''}</td><td class="mono">${r.sv.total}</td><td class="${r.sv.total?'c-green':'c-muted'} mono">${r.sv.wr}</td><td class="mono">${r.sv.rrMoy}R</td><td class="${r.sv.rrCum>=0?'c-green':'c-red'} mono">${r.sv.rrCum>0?'+':''}${r.sv.rrCum}R</td></tr>`).join('');
+    document.getElementById('s-sess').innerHTML = rows.map(r => `<tr><td class="fw7">${r.n}${best && r === best ? ' <span class="c-green">★</span>' : ''}</td><td class="mono">${r.sv.total}</td><td class="${r.sv.total?'c-green':'c-muted'} mono">${r.sv.wr}</td><td class="mono">${r.sv.rrMoy}R</td><td class="${r.sv.rrCum>=0?'c-green':'c-red'} mono">${r.sv.rrCum>0?'+':''}${r.sv.rrCum}R</td><td class="${r.sv.gainSum>=0?'c-green':'c-red'} mono">${r.sv.gainN>0?(r.sv.gainSum>0?'+':'')+r.sv.gainSum+'
+
+  const canvas  = document.getElementById('ch-rr');
+  const chEmpty = document.getElementById('ch-empty');
+  if (!list.length) {
+    canvas.style.display = 'none'; chEmpty.style.display = 'block';
+    if (chartRR) { chartRR.destroy(); chartRR = null; } return;
+  }
+  canvas.style.display = 'block'; chEmpty.style.display = 'none';
+  const sorted = [...list].sort((a, b) => new Date(a.date) - new Date(b.date));
+  let cum = 0;
+  const labels = [], data = [];
+  sorted.forEach((t, i) => { cum += t.rrr; labels.push('#' + (i + 1)); data.push(+cum.toFixed(2)); });
+  if (chartRR) chartRR.destroy();
+  chartRR = new Chart(canvas.getContext('2d'), {
+    type: 'line',
+    data: {
+      labels,
+      datasets: [{
+        label: 'RR Cumulé', data,
+        borderColor: '#8b5cf6',
+        backgroundColor: 'rgba(139,92,246,0.06)',
+        borderWidth: 1.5,
+        pointRadius: 2.5,
+        pointBackgroundColor: data.map(v => v >= 0 ? '#22e6a8' : '#ff5c7a'),
+        fill: true, tension: .35
+      }]
+    },
+    options: {
+      responsive: true,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { grid: { color: '#2a2444' }, ticks: { color: '#9089b3', font: { size: 10 } } },
+        y: { grid: { color: '#2a2444' }, ticks: { color: '#9089b3', font: { size: 10 } } }
+      }
+    }
+  });
+}
+
+// ─── COMPTES ─────────────────────────────────────────────────────
+function fmtUSD(v) {
+  v = v || 0;
+  return (v < 0 ? '-' : '') + '$' + Math.abs(v).toLocaleString('fr-FR', { maximumFractionDigits: 0 });
+}
+
+function populateAccountSelect() {
+  const sel = document.getElementById('t-account');
+  if (!sel) return;
+  const current = sel.value;
+  sel.innerHTML = '<option value="">— Aucun —</option>' + accounts.map(a => `<option value="${a.id}">${a.name}</option>`).join('');
+  if ([...sel.options].some(o => o.value === current)) sel.value = current;
+}
+
+function accountTrades(accId) {
+  return trades.filter(t => t.mode === 'reel' && t.accountId === accId)
+    .slice()
+    .sort((a, b) => new Date(a.date) - new Date(b.date) || a.id - b.id);
+}
+
+function computeAccountStats(acc) {
+  const ts = accountTrades(acc.id);
+  let bal = acc.startBalance;
+  const curve = [{ date: acc.createdAt ? acc.createdAt.slice(0, 10) : (ts[0] ? ts[0].date : ''), balance: bal, pnl: 0 }];
+  let wins = 0, losses = 0, be = 0, riskSum = 0, riskN = 0, rrSum = 0, winRRSum = 0, winN = 0;
+
+  ts.forEach(t => {
+    const risk = (t.risque != null && t.risque !== '') ? parseFloat(t.risque) : 0;
+    const pnl = (t.gain != null && t.gain !== '') ? parseFloat(t.gain) : bal * (risk / 100) * t.rrr;
+    bal += pnl;
+    curve.push({ date: t.date, balance: +bal.toFixed(2), pnl: +pnl.toFixed(2) });
+    if (t.statut === 'TP') { wins++; winRRSum += t.rrr; winN++; }
+    else if (t.statut === 'SL') losses++;
+    else be++;
+    if (risk > 0) { riskSum += risk; riskN++; }
+    rrSum += t.rrr;
+  });
+
+  const gainDollar = +(bal - acc.size).toFixed(2);
+  const gainPct = acc.size ? gainDollar / acc.size * 100 : 0;
+  const drawdown = +Math.max(0, acc.size - bal).toFixed(2);
+  const nEff = wins + losses;
+  const winrate = nEff ? wins / nEff * 100 : 0;
+  const avgRisk = riskN ? riskSum / riskN : 0;
+  const avgRR = ts.length ? rrSum / ts.length : 0;
+  const avgWinRR = winN ? winRRSum / winN : 0;
+
+  // Simulation : combien de SL (au risque moyen) avant d'atteindre la perte max
+  let slCount = 0;
+  if (acc.maxLossDollar > 0) {
+    let simBal = bal;
+    const riskForSim = avgRisk > 0 ? avgRisk : (acc.defaultRisk || 0.25);
+    while (slCount < 500) {
+      const dd = Math.max(0, acc.size - simBal);
+      if (dd >= acc.maxLossDollar) break;
+      simBal -= simBal * (riskForSim / 100);
+      slCount++;
+    }
+  }
+  // Simulation : combien de TP (au RR moyen des gagnants) avant d'atteindre l'objectif
+  let tpCount = 0;
+  if (acc.objDollar > 0) {
+    let simBal2 = bal;
+    const riskForSim = avgRisk > 0 ? avgRisk : (acc.defaultRisk || 0.25);
+    const rrForSim = avgWinRR > 0 ? avgWinRR : 2;
+    while (tpCount < 500) {
+      const g = simBal2 - acc.size;
+      if (g >= acc.objDollar) break;
+      simBal2 += simBal2 * (riskForSim / 100) * rrForSim;
+      tpCount++;
+      if (simBal2 <= 0) break;
+    }
+  }
+
+  const cstat = cs(ts);
+  return { ts, curve, balance: +bal.toFixed(2), gainDollar, gainPct, drawdown, winrate, avgRisk, avgRR, avgWinRR, nEff, wins, losses, be, slCount, tpCount, cstat };
+}
+
+function accountStatus(acc, s) {
+  const objPct = acc.objDollar > 0 ? Math.max(0, Math.min(100, s.gainDollar / acc.objDollar * 100)) : 0;
+  const maxPct = acc.maxLossDollar > 0 ? Math.max(0, Math.min(100, s.drawdown / acc.maxLossDollar * 100)) : 0;
+  let cls = 'good', txt = 'SAIN', bg = 'rgba(34,230,168,.15)', color = 'var(--green)';
+  if (maxPct >= 100)      { cls = 'danger'; txt = 'LIMITE ATTEINTE'; bg = 'rgba(255,92,122,.18)'; color = 'var(--red)'; }
+  else if (maxPct >= 70)  { cls = 'warn';   txt = 'PRUDENCE';        bg = 'rgba(255,159,90,.18)'; color = 'var(--orange)'; }
+  else if (objPct >= 100) { cls = 'good';   txt = 'OBJECTIF ATTEINT'; bg = 'rgba(240,168,60,.18)'; color = 'var(--gold)'; }
+  return { objPct, maxPct, cls, txt, bg, color };
+}
+
+function renderAccounts() {
+  const grid = document.getElementById('acc-grid');
+  const empty = document.getElementById('acc-empty');
+  if (!accounts.length) { grid.innerHTML = ''; empty.style.display = 'block'; return; }
+  empty.style.display = 'none';
+  grid.innerHTML = accounts.map(acc => {
+    const s = computeAccountStats(acc);
+    const st = accountStatus(acc, s);
+    const gainCl = s.gainDollar >= 0 ? 'c-green' : 'c-red';
+    return `<div class="acc-card ${st.cls}" onclick="openAccountDetail(${acc.id})">
+      <span class="acc-status-badge" style="background:${st.bg};color:${st.color}">${st.txt}</span>
+      <div class="acc-name">${acc.name}</div>
+      <div class="acc-size-lbl">Taille : ${fmtUSD(acc.size)}</div>
+      <div class="acc-balance">${fmtUSD(s.balance)}</div>
+      <div class="acc-gain ${gainCl}">${s.gainDollar >= 0 ? '+' : ''}${fmtUSD(s.gainDollar)} (${s.gainPct >= 0 ? '+' : ''}${s.gainPct.toFixed(2)}%)</div>
+      <div class="acc-bars">
+        <div>
+          <div class="acc-bar-row"><span>Objectif</span><span>${st.objPct.toFixed(0)}%</span></div>
+          <div class="acc-bar-wrap"><div class="acc-bar-fill" style="width:${st.objPct}%;background:var(--gold)"></div></div>
+        </div>
+        <div>
+          <div class="acc-bar-row"><span>Max Loss</span><span>${st.maxPct.toFixed(0)}%</span></div>
+          <div class="acc-bar-wrap"><div class="acc-bar-fill" style="width:${st.maxPct}%;background:var(--red)"></div></div>
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function openAccountDetail(id) {
+  selectedAccountId = id;
+  document.getElementById('acc-list-view').style.display = 'none';
+  document.getElementById('acc-detail-view').style.display = 'block';
+  renderAccountDetail();
+}
+function backToAccounts() {
+  selectedAccountId = null;
+  document.getElementById('acc-detail-view').style.display = 'none';
+  document.getElementById('acc-list-view').style.display = 'block';
+  renderAccounts();
+}
+function setAccPnlPeriod(p) { accPnlPeriod = p; renderAccountDetail(); }
+
+function renderAccountDetail() {
+  const acc = accounts.find(a => a.id === selectedAccountId);
+  if (!acc) { backToAccounts(); return; }
+  const s = computeAccountStats(acc);
+  const st = accountStatus(acc, s);
+  const gainCl = s.gainDollar >= 0 ? 'c-green' : 'c-red';
+
+  const el = document.getElementById('acc-detail-content');
+  el.innerHTML = `
+    <div class="sh" style="margin-top:16px">
+      <div>
+        <div class="sh-title">${acc.name}</div>
+        <div class="c-muted" style="font-size:11px;margin-top:2px">Taille initiale : ${fmtUSD(acc.size)} &nbsp;•&nbsp; Ouvert le ${acc.createdAt ? new Date(acc.createdAt).toLocaleDateString('fr-FR') : '—'}</div>
+      </div>
+      <span class="acc-status-badge" style="position:static;background:${st.bg};color:${st.color}">${st.txt}</span>
+    </div>
+
+    <div class="acc-stat-hero">
+      <div class="acc-hero-box">
+        <div class="acc-hero-val">${fmtUSD(s.balance)}</div>
+        <div class="acc-hero-lbl">Solde actuel</div>
+      </div>
+      <div class="acc-hero-box">
+        <div class="acc-hero-val ${gainCl}">${s.gainDollar >= 0 ? '+' : ''}${fmtUSD(s.gainDollar)}</div>
+        <div class="acc-hero-lbl">Gain (${s.gainPct >= 0 ? '+' : ''}${s.gainPct.toFixed(2)}%)</div>
+      </div>
+      <div class="acc-hero-box">
+        <div class="acc-hero-val ${s.winrate >= 50 ? 'c-green' : 'c-red'}">${s.nEff ? s.winrate.toFixed(1) + '%' : '—'}</div>
+        <div class="acc-hero-lbl">Winrate (${s.wins}W / ${s.losses}L / ${s.be}BE)</div>
+      </div>
+      <div class="acc-hero-box">
+        <div class="acc-hero-val c-gold">${s.avgRisk.toFixed(2)}%</div>
+        <div class="acc-hero-lbl">Risque moyen / trade</div>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px">
+      <div class="card" style="margin-bottom:0">
+        <div class="flex" style="justify-content:space-between;margin-bottom:8px">
+          <span class="label">Objectif</span>
+          <span class="mono c-gold fw7">${fmtUSD(Math.max(0, s.gainDollar))} / ${fmtUSD(acc.objDollar || 0)}</span>
+        </div>
+        <div class="prog-wrap" style="height:8px"><div class="prog-bar" style="width:${st.objPct}%;background:var(--gold)"></div></div>
+        <div style="font-size:10px;color:var(--muted);margin-top:6px">${st.objPct.toFixed(1)}% de l'objectif (${acc.objPct || 0}%) atteint</div>
+      </div>
+      <div class="card" style="margin-bottom:0">
+        <div class="flex" style="justify-content:space-between;margin-bottom:8px">
+          <span class="label">Max Loss</span>
+          <span class="mono c-red fw7">${fmtUSD(s.drawdown)} / ${fmtUSD(acc.maxLossDollar || 0)}</span>
+        </div>
+        <div class="prog-wrap" style="height:8px"><div class="prog-bar" style="width:${st.maxPct}%;background:var(--red)"></div></div>
+        <div style="font-size:10px;color:var(--muted);margin-top:6px">${st.maxPct.toFixed(1)}% de la perte max (${acc.maxLossPct || 0}%) utilisée</div>
+      </div>
+    </div>
+
+    <div class="g2" style="margin-bottom:16px">
+      <div class="card acc-danger-box" style="margin-bottom:0">
+        <div class="stat-val c-red mono">${s.slCount >= 500 ? '∞' : s.slCount}</div>
+        <div class="stat-lbl">SL restants avant Max Loss <span class="c-muted">(à ${s.avgRisk ? s.avgRisk.toFixed(2) : (acc.defaultRisk || 0.25).toFixed(2)}% de risque)</span></div>
+      </div>
+      <div class="card acc-good-box" style="margin-bottom:0">
+        <div class="stat-val c-green mono">${s.tpCount >= 500 ? '∞' : s.tpCount}</div>
+        <div class="stat-lbl">TP restants avant Objectif <span class="c-muted">(à ${s.avgWinRR ? s.avgWinRR.toFixed(2) : '2.00'}R moyen)</span></div>
+      </div>
+    </div>
+
+    <div class="g4" style="margin-bottom:16px">
+      <div class="stat-box"><div class="stat-val c-accent mono">${s.cstat.rrMoy}R</div><div class="stat-lbl">RR Moyen</div></div>
+      <div class="stat-box"><div class="stat-val mono ${s.cstat.rrCum >= 0 ? 'c-green' : 'c-red'}">${s.cstat.rrCum > 0 ? '+' : ''}${s.cstat.rrCum}R</div><div class="stat-lbl">RR Cumulé</div></div>
+      <div class="stat-box"><div class="stat-val c-gold mono">${s.cstat.pf}</div><div class="stat-lbl">Profit Factor</div></div>
+      <div class="stat-box"><div class="stat-val mono">${s.ts.length}</div><div class="stat-lbl">Trades assignés</div></div>
+    </div>
+
+    <div class="card">
+      <div class="label" style="margin-bottom:14px">Courbe d'équité</div>
+      <canvas id="acc-ch-eq" height="140"></canvas>
+      <div class="empty" id="acc-ch-eq-empty" style="display:none;padding:32px"><div class="empty-text">Aucun trade assigné à ce compte pour l'instant</div></div>
+    </div>
+
+    <div class="card">
+      <div class="flex" style="justify-content:space-between;margin-bottom:14px">
+        <span class="label">Résultats</span>
+        <div class="flex" style="gap:4px">
+          <button class="btn btn-ghost btn-sm ${accPnlPeriod === 'day' ? 'btn-active' : ''}" onclick="setAccPnlPeriod('day')">Jour</button>
+          <button class="btn btn-ghost btn-sm ${accPnlPeriod === 'week' ? 'btn-active' : ''}" onclick="setAccPnlPeriod('week')">Semaine</button>
+          <button class="btn btn-ghost btn-sm ${accPnlPeriod === 'month' ? 'btn-active' : ''}" onclick="setAccPnlPeriod('month')">Mois</button>
+        </div>
+      </div>
+      <div id="acc-results-body"></div>
+    </div>
+
+    <div class="card">
+      <div class="label" style="margin-bottom:14px">Trades du compte</div>
+      <div class="scroll">
+        <table>
+          <thead><tr>
+            <th>#</th><th>Date</th><th>Actif</th><th>Sens</th><th>Setup</th>
+            <th>Risque</th><th>RR</th><th>P&amp;L</th><th>Statut</th><th>Cote</th>
+          </tr></thead>
+          <tbody id="acc-tbody"></tbody>
+        </table>
+      </div>
+      <div class="empty" id="acc-tbody-empty" style="display:none">
+        <div class="empty-icon">—</div><div class="empty-text">Aucun trade assigné</div>
+      </div>
+    </div>
+  `;
+
+  renderAccTradesTable(s);
+  renderAccEquityChart(s);
+  renderAccResults(s);
+}
+
+function renderAccTradesTable(s) {
+  const tbody = document.getElementById('acc-tbody');
+  const empty = document.getElementById('acc-tbody-empty');
+  if (!s.ts.length) { tbody.innerHTML = ''; empty.style.display = 'block'; return; }
+  empty.style.display = 'none';
+  tbody.innerHTML = s.ts.map((t, i) => {
+    const pnl = s.curve[i + 1].pnl;
+    const pnlCl = pnl >= 0 ? 'c-green' : 'c-red';
+    const sB = t.statut === 'TP' ? 'b-tp' : t.statut === 'SL' ? 'b-sl' : 'b-be';
+    const cB = t.cote === 'A+' ? 'b-ap' : t.cote === 'A' ? 'b-a' : 'b-b';
+    const setupLbl = t.setup === 'Setup 1 - Day' ? 'Day' : t.setup === 'Setup 2 - ROB' ? 'ROB' : t.setup === 'Setup 4 - Intraday' ? 'Intraday' : 'Scalp';
+    return `<tr onclick="openTradeDetail(${t.id})" style="cursor:pointer">
+      <td class="c-muted mono" style="font-size:11px">${t.id}</td>
+      <td class="mono">${t.date}</td>
+      <td class="fw7">${t.actif}</td>
+      <td class="${t.sens === 'Achat' ? 'c-green' : 'c-red'} fw7" style="font-size:12px">${t.sens}</td>
+      <td class="c-muted" style="font-size:11px">${setupLbl}</td>
+      <td class="mono c-muted" style="font-size:11px">${t.risque != null && t.risque !== '' ? t.risque + '%' : '—'}</td>
+      <td>${rrCell(t.rrr)}</td>
+      <td class="${pnlCl} fw7 mono">${pnl >= 0 ? '+' : ''}${fmtUSD(pnl)}</td>
+      <td><span class="badge ${sB}">${t.statut}</span></td>
+      <td><span class="badge ${cB}">${t.cote}</span></td>
+    </tr>`;
+  }).join('');
+}
+
+function renderAccEquityChart(s) {
+  const canvas = document.getElementById('acc-ch-eq');
+  const empty = document.getElementById('acc-ch-eq-empty');
+  if (accChartEQ) { accChartEQ.destroy(); accChartEQ = null; }
+  if (s.curve.length < 2) { canvas.style.display = 'none'; empty.style.display = 'block'; return; }
+  canvas.style.display = 'block'; empty.style.display = 'none';
+  const labels = s.curve.map((c, i) => i === 0 ? 'Départ' : '#' + i);
+  const data = s.curve.map(c => c.balance);
+  accChartEQ = new Chart(canvas.getContext('2d'), {
+    type: 'line',
+    data: { labels, datasets: [{
+      label: 'Solde', data,
+      borderColor: '#8b5cf6', backgroundColor: 'rgba(139,92,246,.08)',
+      borderWidth: 1.5, pointRadius: 2, fill: true, tension: .3
+    }] },
+    options: {
+      responsive: true, plugins: { legend: { display: false } },
+      scales: {
+        x: { grid: { color: '#2a2444' }, ticks: { color: '#9089b3', font: { size: 10 } } },
+        y: { grid: { color: '#2a2444' }, ticks: { color: '#9089b3', font: { size: 10 } } }
+      }
+    }
+  });
+}
+
+function periodKey(dateStr, period) {
+  if (period === 'day') return dateStr;
+  if (period === 'month') return dateStr.slice(0, 7);
+  const d = new Date(dateStr);
+  const dt = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const dayNum = (dt.getUTCDay() + 6) % 7;
+  dt.setUTCDate(dt.getUTCDate() - dayNum + 3);
+  const firstThursday = new Date(Date.UTC(dt.getUTCFullYear(), 0, 4));
+  const week = 1 + Math.round(((dt - firstThursday) / 86400000 - 3 + ((firstThursday.getUTCDay() + 6) % 7)) / 7);
+  return dt.getUTCFullYear() + '-S' + String(week).padStart(2, '0');
+}
+
+function renderAccResults(s) {
+  accResultsStats = s;
+  const body = document.getElementById('acc-results-body');
+  if (!body) return;
+  if (!s.ts.length) { body.innerHTML = '<div class="empty" style="padding:24px"><div class="empty-text">Aucune donnée</div></div>'; return; }
+  body.innerHTML = accPnlPeriod === 'day' ? renderAccCalendarHTML(s) : renderAccPeriodListHTML(s, accPnlPeriod);
+}
+
+function accCalNav(delta) {
+  accCalMo += delta;
+  if (accCalMo < 0) { accCalMo = 11; accCalY--; }
+  if (accCalMo > 11) { accCalMo = 0; accCalY++; }
+  renderAccResults(accResultsStats);
+}
+
+function renderAccCalendarHTML(s) {
+  const byDate = {};
+  s.ts.forEach((t, i) => { (byDate[t.date] = byDate[t.date] || []).push({ t, pnl: s.curve[i + 1].pnl }); });
+
+  const offset = (d => d === 0 ? 6 : d - 1)(new Date(accCalY, accCalMo, 1).getDay());
+  const dims = new Date(accCalY, accCalMo + 1, 0).getDate();
+  const today = new Date();
+
+  let cells = '';
+  for (let i = 0; i < offset; i++) cells += '<div style="min-height:60px"></div>';
+
+  for (let d = 1; d <= dims; d++) {
+    const ds = `${accCalY}-${String(accCalMo + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const dt = byDate[ds] || [];
+    const dow = new Date(accCalY, accCalMo, d).getDay();
+    const isWeekend = dow === 0 || dow === 6;
+    const isToday = today.getFullYear() === accCalY && today.getMonth() === accCalMo && today.getDate() === d;
+    const dayPnl = dt.reduce((a, x) => a + x.pnl, 0);
+
+    let bgColor = 'transparent', borderColor = 'var(--border)';
+    if (dt.length) {
+      if (dayPnl > 0) { bgColor = 'rgba(34,230,168,.07)'; borderColor = 'rgba(34,230,168,.3)'; }
+      else if (dayPnl < 0) { bgColor = 'rgba(255,92,122,.07)'; borderColor = 'rgba(255,92,122,.3)'; }
+      else { bgColor = 'rgba(84,98,120,.07)'; }
+    }
+    if (isToday) borderColor = 'var(--accent)';
+
+    const dots = dt.map(x => {
+      const c = x.t.statut === 'TP' ? '#22e6a8' : x.t.statut === 'SL' ? '#ff5c7a' : '#9089b3';
+      return `<span title="${x.t.actif} ${x.t.sens} ${x.t.statut} ${fmtUSD(x.pnl)}" style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${c};margin:1px 1px 0 0;flex-shrink:0"></span>`;
+    }).join('');
+
+    const pnlStr = dt.length
+      ? `<div style="font-size:10px;font-weight:800;font-variant-numeric:tabular-nums;color:${dayPnl > 0 ? '#22e6a8' : dayPnl < 0 ? '#ff5c7a' : '#9089b3'};margin-top:auto">${dayPnl > 0 ? '+' : ''}${fmtUSD(dayPnl)}</div>`
+      : '';
+
+    cells += `<div style="
+      min-height:60px;
+      background:${bgColor};
+      border:1px solid ${borderColor};
+      border-radius:4px;
+      padding:6px 7px;
+      display:flex;
+      flex-direction:column;
+      transition:background .15s;
+      ${isWeekend ? 'opacity:.55;' : ''}
+      ${dt.length ? 'cursor:pointer;' : ''}
+    " ${dt.length ? `onclick="showAccDayTrades('${ds}',event)"` : ''}>
+      <div style="margin-bottom:4px"><span style="font-size:11px;font-weight:700;color:${isToday ? 'var(--accent)' : 'var(--dim)'};font-variant-numeric:tabular-nums">${d}</span></div>
+      <div style="display:flex;flex-wrap:wrap;gap:1px;margin-bottom:2px">${dots}</div>
+      ${pnlStr}
+    </div>`;
+  }
+
+  return `
+    <div class="flex" style="justify-content:center;gap:14px;margin-bottom:10px">
+      <button class="btn btn-ghost btn-sm" onclick="accCalNav(-1)">&#8249;</button>
+      <span style="font-size:12px;font-weight:700;min-width:130px;text-align:center;font-variant-numeric:tabular-nums">${MN[accCalMo]} ${accCalY}</span>
+      <button class="btn btn-ghost btn-sm" onclick="accCalNav(1)">&#8250;</button>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:3px;margin-bottom:3px">
+      ${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map(d => `<div class="label" style="text-align:center;padding:2px">${d}</div>`).join('')}
+    </div>
+    <div class="cal-grid">${cells}</div>
+  `;
+}
+
+function renderAccPeriodListHTML(s, period) {
+  const groups = {};
+  s.ts.forEach((t, i) => {
+    const k = periodKey(t.date, period);
+    if (!groups[k]) groups[k] = { trades: [], pnl: 0 };
+    groups[k].trades.push(t);
+    groups[k].pnl += s.curve[i + 1].pnl;
+  });
+  const keys = Object.keys(groups).sort().reverse();
+  const rows = keys.map(k => {
+    const g = groups[k];
+    const n = g.trades.length;
+    const wins = g.trades.filter(t => t.rrr > 0).length;
+    const loss = g.trades.filter(t => t.rrr < 0).length;
+    const be = n - wins - loss;
+    const rr = g.trades.reduce((acc, t) => acc + (parseFloat(t.rrr) || 0), 0);
+    const rrR = Math.round(rr * 100) / 100;
+    const wr = n ? Math.round(wins / n * 100) : 0;
+    const col = g.pnl > 0 ? 'var(--green)' : g.pnl < 0 ? 'var(--red)' : 'var(--muted)';
+    const rrCol = rrR > 0 ? 'var(--green)' : rrR < 0 ? 'var(--red)' : 'var(--muted)';
+    const lbl = period === 'month'
+      ? (() => { const [y, m] = k.split('-'); return MN[parseInt(m) - 1] + ' ' + y; })()
+      : (() => { const [y, w] = k.split('-S'); return 'Semaine ' + w + ' — ' + y; })();
+    const pct = x => (n ? (x / n * 100) : 0) + '%';
+    const box = (val, lab) => '<div style="flex:1;background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:7px 10px;text-align:center"><div class="mono" style="font-size:13px;font-weight:800">' + val + '</div><div class="label" style="margin-top:2px;font-size:9px">' + lab + '</div></div>';
+    return '<div class="acc-pc" data-k="' + k + '" data-p="' + period + '" onclick="showAccPeriodTrades(this.dataset.k,this.dataset.p,event)" style="padding:14px 16px 12px;border-radius:12px;background:var(--bg3);border:1px solid var(--border);border-left:3px solid ' + col + ';margin-bottom:8px;cursor:pointer;transition:all .15s">'
+      + '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px">'
+      + '<div><div style="font-size:14px;font-weight:700">' + lbl + '</div><div style="font-size:10px;color:var(--muted);margin-top:2px">' + n + ' trade' + (n > 1 ? 's' : '') + '</div></div>'
+      + '<div class="mono" style="font-size:20px;font-weight:800;color:' + col + '">' + (g.pnl > 0 ? '+' : '') + fmtUSD(g.pnl) + '</div>'
+      + '</div>'
+      + '<div style="display:flex;gap:8px;margin-top:12px">'
+      + box('<span style="color:' + rrCol + '">' + (rrR > 0 ? '+' : '') + rrR + ' R</span>', 'RR total')
+      + box(wr + ' %', 'Win rate')
+      + box('<span style="color:var(--green)">' + wins + 'W</span> <span style="color:var(--muted)">' + be + 'BE</span> <span style="color:var(--red)">' + loss + 'L</span>', 'Résultats')
+      + '</div>'
+      + '<div style="display:flex;height:5px;border-radius:3px;overflow:hidden;margin-top:12px;background:var(--bg2)">'
+      + '<div style="width:' + pct(wins) + ';background:var(--green)"></div>'
+      + '<div style="width:' + pct(be) + ';background:var(--dim)"></div>'
+      + '<div style="width:' + pct(loss) + ';background:var(--red)"></div>'
+      + '</div>'
+      + '</div>';
+  }).join('');
+  return '<div style="max-height:460px;overflow-y:auto;padding-right:2px">' + rows + '</div>';
+}
+
+function pnlByIdFromStats(s) {
+  const map = {};
+  s.ts.forEach((t, i) => { map[t.id] = s.curve[i + 1].pnl; });
+  return map;
+}
+
+function showAccDayTrades(dateKey, evt) {
+  if (evt) evt.stopPropagation();
+  if (!accResultsStats) return;
+  const list = accResultsStats.ts.filter(t => t.date === dateKey);
+  if (!list.length) return;
+  const pnlById = pnlByIdFromStats(accResultsStats);
+  const d = new Date(dateKey + 'T00:00:00Z');
+  const dayLabel = d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+  document.getElementById('day-popup-title').textContent = dayLabel.charAt(0).toUpperCase() + dayLabel.slice(1);
+  document.getElementById('day-popup-content').innerHTML = renderAccPopupTrades(list, pnlById);
+  positionDayPopup(evt);
+}
+
+function showAccPeriodTrades(k, period, evt) {
+  if (evt) evt.stopPropagation();
+  if (!accResultsStats) return;
+  const list = accResultsStats.ts.filter(t => periodKey(t.date, period) === k);
+  if (!list.length) return;
+  const pnlById = pnlByIdFromStats(accResultsStats);
+  const lbl = period === 'month'
+    ? (() => { const [y, m] = k.split('-'); return MN[parseInt(m) - 1] + ' ' + y; })()
+    : (() => { const [y, w] = k.split('-S'); return 'Semaine ' + w + ' — ' + y; })();
+  document.getElementById('day-popup-title').textContent = lbl;
+  document.getElementById('day-popup-content').innerHTML = renderAccPopupTrades(list, pnlById);
+  positionDayPopup(evt);
+}
+
+function renderAccPopupTrades(list, pnlById) {
+  return list.map(t => {
+    const pnl = pnlById[t.id] || 0;
+    const sB = t.statut === 'TP' ? 'b-tp' : t.statut === 'SL' ? 'b-sl' : 'b-be';
+    return `<div onclick="closeDayPopup(); openTradeDetail(${t.id})" style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--border);cursor:pointer">
+      <div style="min-width:0">
+        <div style="display:flex;align-items:center;gap:6px">
+          <span style="font-size:12px;font-weight:700">${t.actif}</span>
+          <span class="badge ${sB}" style="font-size:9px">${t.statut}</span>
+        </div>
+        <div style="font-size:10px;color:var(--muted);margin-top:2px">${t.sens} · ${t.date}</div>
+      </div>
+      <div class="mono" style="font-size:12px;font-weight:800;flex-shrink:0;color:${pnl > 0 ? 'var(--green)' : pnl < 0 ? 'var(--red)' : 'var(--muted)'}">${pnl > 0 ? '+' : ''}${fmtUSD(pnl)}</div>
+    </div>`;
+  }).join('');
+}
+
+function closeDayPopup() { document.getElementById('day-popup').style.display = 'none'; }
+
+function positionDayPopup(evt) {
+  const popup = document.getElementById('day-popup');
+  if (evt) {
+    const x = Math.min(evt.clientX, window.innerWidth - 340);
+    const y = Math.min(evt.clientY + 8, window.innerHeight - 220);
+    popup.style.left = x + 'px'; popup.style.top = y + 'px'; popup.style.transform = '';
+  } else {
+    popup.style.left = '50%'; popup.style.top = '50%'; popup.style.transform = 'translate(-50%,-50%)';
+  }
+  popup.style.display = 'block';
+}
+
+function accCalc(which, from) {
+  const size = parseFloat(document.getElementById('acc-size').value) || 0;
+  const pctEl = document.getElementById('acc-' + which + 'pct');
+  const usdEl = document.getElementById('acc-' + which + 'usd');
+  if (size <= 0) return;
+  if (from === 'pct') {
+    const pct = parseFloat(pctEl.value); if (isNaN(pct)) return;
+    usdEl.value = (size * pct / 100).toFixed(2);
+  } else {
+    const usd = parseFloat(usdEl.value); if (isNaN(usd)) return;
+    pctEl.value = (usd / size * 100).toFixed(2);
+  }
+}
+
+function openAccountModal(id) {
+  const editing = id != null;
+  document.getElementById('m-account-title').textContent = editing ? 'Modifier le compte' : 'Nouveau compte';
+  document.getElementById('acc-id').value = editing ? id : '';
+  const acc = editing ? accounts.find(a => a.id === id) : null;
+  document.getElementById('acc-name').value   = acc ? acc.name : '';
+  document.getElementById('acc-size').value   = acc ? acc.size : '';
+  document.getElementById('acc-objpct').value = acc ? acc.objPct : '';
+  document.getElementById('acc-objusd').value = acc ? acc.objDollar : '';
+  document.getElementById('acc-maxpct').value = acc ? acc.maxLossPct : '';
+  document.getElementById('acc-maxusd').value = acc ? acc.maxLossDollar : '';
+  document.getElementById('acc-start').value  = acc ? acc.startBalance : '';
+  document.getElementById('acc-defrisk').value = acc ? acc.defaultRisk : '';
+  document.getElementById('m-account').classList.add('on');
+}
+function closeAccountModal() { document.getElementById('m-account').classList.remove('on'); }
+
+function saveAccount() {
+  const name = document.getElementById('acc-name').value.trim();
+  const size = parseFloat(document.getElementById('acc-size').value);
+  if (!name || !size) { alert('Nom et taille du compte obligatoires.'); return; }
+  const idVal = document.getElementById('acc-id').value;
+  const editing = idVal !== '';
+  const startRaw = document.getElementById('acc-start').value;
+  const acc = {
+    id: editing ? parseInt(idVal) : (accounts.length ? Math.max(...accounts.map(a => a.id)) + 1 : 1),
+    name, size,
+    objPct: parseFloat(document.getElementById('acc-objpct').value) || 0,
+    objDollar: parseFloat(document.getElementById('acc-objusd').value) || 0,
+    maxLossPct: parseFloat(document.getElementById('acc-maxpct').value) || 0,
+    maxLossDollar: parseFloat(document.getElementById('acc-maxusd').value) || 0,
+    startBalance: startRaw !== '' ? parseFloat(startRaw) : size,
+    defaultRisk: parseFloat(document.getElementById('acc-defrisk').value) || 0.25,
+    createdAt: editing ? accounts.find(a => a.id === parseInt(idVal)).createdAt : new Date().toISOString(),
+  };
+  accounts = editing ? accounts.map(a => a.id === acc.id ? acc : a) : [...accounts, acc];
+  saveAccounts();
+  pushAccount(acc);
+  closeAccountModal();
+  renderAccounts();
+  populateAccountSelect();
+  if (selectedAccountId === acc.id) renderAccountDetail();
+}
+
+function deleteAccount(id) {
+  if (!confirm('Supprimer ce compte ? Les trades assignés seront désassignés (mais conservés dans le journal).')) return;
+  accounts = accounts.filter(a => a.id !== id);
+  trades.forEach(t => { if (t.accountId === id) t.accountId = null; });
+  saveAccounts(); saveTrades();
+  deleteAccountRemote(id);
+  pushTrades(trades);
+  populateAccountSelect();
+  backToAccounts();
+}
+
+// ─── SYNC SUPABASE (COMPTES) ───────────────────────────────────
+function saveAccounts() { localStorage.setItem('theo_accounts', JSON.stringify(accounts)); }
+
+async function pushAccount(a) {
+  try { const { error } = await sb.from('accounts').upsert({ id: a.id, data: a }); if (error) console.warn('Supabase accounts upsert échoué :', error.message); }
+  catch (e) { console.warn('Supabase accounts upsert échoué :', e.message); }
+}
+async function pushAccounts(list) {
+  if (!list.length) return;
+  try { const rows = list.map(a => ({ id: a.id, data: a })); const { error } = await sb.from('accounts').upsert(rows); if (error) console.warn('Supabase accounts upsert (bulk) échoué :', error.message); }
+  catch (e) { console.warn('Supabase accounts upsert (bulk) échoué :', e.message); }
+}
+async function deleteAccountRemote(id) {
+  try { const { error } = await sb.from('accounts').delete().eq('id', id); if (error) console.warn('Supabase accounts delete échoué :', error.message); }
+  catch (e) { console.warn('Supabase accounts delete échoué :', e.message); }
+}
+async function syncAccountsFromRemote() {
+  try {
+    const { data, error } = await sb.from('accounts').select('*').order('id', { ascending: true });
+    if (error) throw error;
+    accounts = data.map(r => r.data);
+    localStorage.setItem('theo_accounts', JSON.stringify(accounts));
+    populateAccountSelect();
+    const onAccPage = document.getElementById('page-accounts')?.classList.contains('on');
+    if (onAccPage) { if (selectedAccountId != null) renderAccountDetail(); else renderAccounts(); }
+  } catch (e) {
+    console.warn('Sync Supabase (comptes) échoué, utilisation des données locales :', e.message);
+  }
+}
+let _realtimeAccSub = null;
+function subscribeAccountsRealtime() {
+  if (_realtimeAccSub) return;
+  _realtimeAccSub = sb.channel('accounts-changes')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'accounts' }, () => { syncAccountsFromRemote(); })
+    .subscribe();
+}
+
+
+// ─── CALENDAR ────────────────────────────────────────────────────
+const MN = ['Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre'];
+
+// Jours à fort impact économique connus (à compléter manuellement ou laisser vide)
+// Format: 'YYYY-MM-DD'
+const HIGH_IMPACT_DAYS = [];
+
+function prevM() { calMo--; if (calMo < 0)  { calMo = 11; calY--; } renderCal(); }
+function nextM() { calMo++; if (calMo > 11) { calMo = 0;  calY++; } renderCal(); }
+
+function renderCal() {
+  document.getElementById('cal-lbl').textContent = MN[calMo] + ' ' + calY;
+
+  const offset = (d => d === 0 ? 6 : d - 1)(new Date(calY, calMo, 1).getDay());
+  const dims   = new Date(calY, calMo + 1, 0).getDate();
+  const today  = new Date();
+  const byDate = {};
+  trades.filter(t => t.mode === 'reel').forEach(t => { if (!byDate[t.date]) byDate[t.date] = []; byDate[t.date].push(t); });
+
+  let html = '';
+  // Cellules vides avant le 1er du mois
+  for (let i = 0; i < offset; i++) {
+    html += `<div style="min-height:72px"></div>`;
+  }
+
+  for (let d = 1; d <= dims; d++) {
+    const ds  = `${calY}-${String(calMo+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+    const dow = new Date(calY, calMo, d).getDay(); // 0=dim, 6=sam
+    const isWeekend = dow === 0 || dow === 6;
+    const isToday   = today.getFullYear() === calY && today.getMonth() === calMo && today.getDate() === d;
+    const isHigh    = HIGH_IMPACT_DAYS.includes(ds);
+    const dt = byDate[ds] || [];
+    const rr = dt.reduce((a, t) => a + t.rrr, 0);
+
+    // Fond selon résultat du jour
+    let bgColor = isWeekend ? 'var(--bg)' : 'var(--bg3)';
+    let borderColor = 'var(--border)';
+    let alpha = '';
+    if (isHigh) { bgColor = 'rgba(255,92,122,.07)'; borderColor = 'rgba(255,92,122,.35)'; }
+    if (dt.length > 0) {
+      if (rr > 0) { bgColor = 'rgba(34,230,168,.07)'; borderColor = 'rgba(34,230,168,.3)'; }
+      else if (rr < 0) { bgColor = 'rgba(255,92,122,.07)'; borderColor = 'rgba(255,92,122,.3)'; }
+      else { bgColor = 'rgba(84,98,120,.07)'; }
+    }
+    if (isToday) borderColor = 'var(--accent)';
+
+    // Dots trades
+    const dots = dt.map(t => {
+      const c = t.statut==='TP' ? '#22e6a8' : t.statut==='SL' ? '#ff5c7a' : '#9089b3';
+      return `<span title="${t.actif} ${t.sens} ${t.statut} ${t.rrr}R" style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${c};margin:1px 1px 0 0;flex-shrink:0"></span>`;
+    }).join('');
+
+    // RR du jour
+    const rrStr = dt.length
+      ? `<div style="font-size:10px;font-weight:800;font-variant-numeric:tabular-nums;color:${rr>0?'#22e6a8':rr<0?'#ff5c7a':'#9089b3'};margin-top:auto">${rr>0?'+':''}${rr.toFixed(1)}R</div>`
+      : '';
+
+    // Indicateur news haute impact (depuis ecoEventsByDate)
+    const ecoForDay = (ecoEventsByDate || {})[ds] || [];
+    const ecoAbbrevs = [...new Set(ecoForDay.map(e => ecoAbbrev(e.title)))].slice(0,3);
+    const hasEco = ecoAbbrevs.length > 0;
+    if (hasEco && borderColor === 'var(--border)') borderColor = 'rgba(240,168,60,.35)';
+
+    const ecoTag = hasEco
+      ? `<div data-day-popup onclick="showDayEvents('${ds}',event)" style="display:flex;flex-wrap:wrap;gap:2px;margin-top:auto;padding-top:4px;cursor:pointer">
+          ${ecoAbbrevs.map(a => `<span style="font-size:7px;font-weight:600;color:#f0a83c;background:rgba(240,168,60,.12);border:1px solid rgba(240,168,60,.22);border-radius:3px;padding:1px 5px;line-height:1.5;letter-spacing:.02em">${a}</span>`).join('')}
+        </div>`
+      : '';
+
+    html += `<div style="
+      min-height:72px;
+      background:${bgColor};
+      border:1px solid ${borderColor};
+      border-radius:4px;
+      padding:7px 8px;
+      display:flex;
+      flex-direction:column;
+      transition:background .15s;
+      ${isWeekend ? 'opacity:.45;' : ''}
+      ${hasEco ? 'cursor:pointer;' : ''}
+    " ${hasEco ? `onclick="showDayEvents('${ds}',event)"` : ''}>
+      <div style="margin-bottom:5px">
+        <span style="font-size:11px;font-weight:700;color:${isToday ? 'var(--accent)' : 'var(--dim)'};font-variant-numeric:tabular-nums">${d}</span>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:1px;margin-bottom:3px">${dots}</div>
+      ${rrStr}
+      ${ecoTag}
+    </div>`;
+  }
+
+  document.getElementById('cal-grid').innerHTML = html;
+
+  // Stats du mois
+  const monthTrades = trades.filter(t => t.mode === 'reel' && t.date.startsWith(`${calY}-${String(calMo+1).padStart(2,'0')}`));
+  const s = cs(monthTrades);
+  const statsEl = document.getElementById('cal-month-stats');
+  if (!monthTrades.length) {
+    statsEl.innerHTML = `<span class="c-muted" style="font-size:12px">Aucun trade ce mois</span>`;
+  } else {
+    statsEl.innerHTML = [
+      { l:'Trades', v: s.total, c:'' },
+      { l:'Win Rate', v: s.wr, c: parseFloat(s.wr)>=50 ? 'c-green':'c-red' },
+      { l:'RR Cumulé', v: (s.rrCum>0?'+':'')+s.rrCum+'R', c: s.rrCum>=0?'c-green':'c-red' },
+      { l:'RR Moyen', v: s.rrMoy+'R', c: s.rrMoy>=0?'c-green':'c-red' },
+      { l:'Wins', v: s.wins, c:'c-green' },
+      { l:'Losses', v: s.loss, c:'c-red' },
+    ].map(item => `
+      <div>
+        <div style="font-size:16px;font-weight:800;font-variant-numeric:tabular-nums" class="${item.c}">${item.v}</div>
+        <div class="label">${item.l}</div>
+      </div>
+    `).join('');
+  }
+}
+
+// ─── ECONOMIC CALENDAR ───────────────────────────────────────────
+let _ecoCacheTs = 0;
+let ecoEventsByDate = {};
+const ECO_CURRENCIES = ['USD','EUR','GBP','JPY'];
+const ECO_CCY_COL = { USD:'#8b5cf6', EUR:'#f0a83c', GBP:'#22e6a8', JPY:'#ff5c7a' };
+
+function ecoAbbrev(title) {
+  const t = title.toLowerCase();
+  if (t.includes('fomc') || t.includes('federal open market')) return 'FOMC';
+  if (t.includes('federal funds') || t.includes('fed funds')) return 'FED';
+  if (t.includes('nonfarm') || t.includes('non-farm')) return 'NFP';
+  if (t.includes('boj') || t.includes('bank of japan')) return 'BOJ';
+  if (t.includes('ecb') || t.includes('european central')) return 'ECB';
+  if (t.includes('boe') || t.includes('bank of england') || t.includes('official bank rate') || t.includes('mpc')) return 'BOE';
+  if (t.includes('core cpi')) return 'CCPI';
+  if (t.includes('cpi')) return 'CPI';
+  if (t.includes('pce')) return 'PCE';
+  if (t.includes('gdp')) return 'GDP';
+  if (t.includes('pmi')) return 'PMI';
+  if (t.includes('ism')) return 'ISM';
+  if (t.includes('unemployment') || t.includes('jobless')) return 'UNEMP';
+  if (t.includes('retail sales')) return 'RTL';
+  if (t.includes('interest rate')) return 'RATE';
+  if (t.includes('inflation')) return 'INF';
+  if (t.includes('claimant')) return 'CLAIM';
+  if (t.includes('housing') || t.includes('building')) return 'HSG';
+  const words = title.split(/\s+/).filter(w => w.length > 2);
+  return words.slice(0,2).map(w => w[0]).join('').toUpperCase() || title.substring(0,4).toUpperCase();
+}
+
+function showDayEvents(dateKey, evt) {
+  if (evt) evt.stopPropagation();
+  const evs = ecoEventsByDate[dateKey];
+  if (!evs || !evs.length) return;
+  const popup = document.getElementById('day-popup');
+  const d = new Date(dateKey + 'T00:00:00Z');
+  const dayLabel = d.toLocaleDateString('fr-FR', { weekday:'long', day:'numeric', month:'long', timeZone:'UTC' });
+  document.getElementById('day-popup-title').textContent = dayLabel.charAt(0).toUpperCase() + dayLabel.slice(1);
+  document.getElementById('day-popup-content').innerHTML = evs.map(ev => {
+    const cColor = ECO_CCY_COL[ev.country] || 'var(--muted)';
+    return `<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border)">
+      <span style="font-family:'SF Mono','Fira Code',monospace;font-size:11px;color:var(--muted);min-width:38px;font-variant-numeric:tabular-nums">${ev._timeStr}</span>
+      <span style="font-size:10px;font-weight:800;color:${cColor};background:${cColor}22;padding:1px 5px;border-radius:3px;flex-shrink:0">${ev.country}</span>
+      <span style="font-size:12px;color:var(--text);flex:1;min-width:0">${ev.title}</span>
+    </div>`;
+  }).join('');
+  if (evt) {
+    const x = Math.min(evt.clientX, window.innerWidth - 340);
+    const y = Math.min(evt.clientY + 8, window.innerHeight - 220);
+    popup.style.left = x + 'px'; popup.style.top = y + 'px'; popup.style.transform = '';
+  } else {
+    popup.style.left = '50%'; popup.style.top = '50%'; popup.style.transform = 'translate(-50%,-50%)';
+  }
+  popup.style.display = 'block';
+}
+document.addEventListener('click', e => {
+  const popup = document.getElementById('day-popup');
+  if (popup && !popup.contains(e.target) && !e.target.closest('[data-day-popup]')) popup.style.display = 'none';
+});
+
+async function fetchEcoData() {
+  // 1. Same-origin cached file (no CORS, updated every 2h by GitHub Action)
+  try {
+    const r = await fetch('/trading-dashboard/calendar-data.json', { cache:'no-cache' });
+    if (r.ok) {
+      const data = await r.json();
+      if (data && data.length) return data;
+    }
+  } catch(e) {}
+
+  // 2. Direct fetch (works if FF adds CORS headers in the future)
+  const URLS = [
+    'https://nfs.faireconomy.media/ff_calendar_thisweek.json',
+    'https://nfs.faireconomy.media/ff_calendar_nextweek.json',
+  ];
+  const PROXIES = [
+    'https://corsproxy.io/?',
+    'https://api.allorigins.win/raw?url=',
+  ];
+  let allEvents = [];
+  for (const url of URLS) {
+    let ok = false;
+    try {
+      const r = await fetch(url, { cache:'no-cache' });
+      if (r.ok) { allEvents = allEvents.concat(await r.json()); ok = true; }
+    } catch(e) {}
+    if (!ok) {
+      for (const proxy of PROXIES) {
+        try {
+          const r = await fetch(proxy + encodeURIComponent(url));
+          if (r.ok) { allEvents = allEvents.concat(await r.json()); ok = true; break; }
+        } catch(e) {}
+      }
+    }
+  }
+  return allEvents;
+}
+
+async function loadEcoCal(force) {
+  const el = document.getElementById('eco-cal');
+  if (!el) return;
+  const now = Date.now();
+  if (!force && _ecoCacheTs && now - _ecoCacheTs < 5*60*1000) return;
+
+  el.style.cssText = 'padding:20px;min-height:80px;display:flex;align-items:center;justify-content:center';
+  el.innerHTML = '<span class="c-muted" style="font-size:12px">Chargement…</span>';
+
+  try {
+    const allEvents = await fetchEcoData();
+    const events = allEvents.filter(e => e.impact === 'High' && ECO_CURRENCIES.includes(e.country));
+
+    if (!events.length) {
+      el.innerHTML = '<span class="c-muted" style="font-size:12px">Aucun événement haute importance cette semaine</span>';
+      return;
+    }
+
+    // Enrichir chaque event avec time parsé depuis ISO date
+    events.forEach(ev => {
+      const dt = new Date(ev.date);
+      ev._dateKey = dt.toISOString().split('T')[0];
+      const h = String(dt.getUTCHours()).padStart(2,'0');
+      const m = String(dt.getUTCMinutes()).padStart(2,'0');
+      ev._timeStr = `${h}:${m}`;
+      ev._dt = dt;
+    });
+
+    // Grouper par date UTC
+    const groups = {};
+    events.forEach(e => { if (!groups[e._dateKey]) groups[e._dateKey] = []; groups[e._dateKey].push(e); });
+    Object.values(groups).forEach(g => g.sort((a,b) => a._dt - b._dt));
+
+    // Stocker globalement pour renderCal
+    ecoEventsByDate = groups;
+    if (document.getElementById('page-calendar')?.classList.contains('on')) renderCal();
+
+    const sortedDates = Object.keys(groups).sort();
+    const todayD = new Date(); todayD.setHours(0,0,0,0);
+
+    let html = '<table style="width:100%;border-collapse:collapse">';
+    html += `<thead><tr style="border-bottom:1px solid var(--border)">
+      <th style="padding:8px 12px;text-align:left;font-size:10px;font-weight:700;color:var(--muted);letter-spacing:.05em;text-transform:uppercase;width:70px">HEURE UTC</th>
+      <th style="padding:8px 8px;text-align:left;font-size:10px;font-weight:700;color:var(--muted);letter-spacing:.05em;text-transform:uppercase;width:54px">CCY</th>
+      <th style="padding:8px 12px;text-align:left;font-size:10px;font-weight:700;color:var(--muted);letter-spacing:.05em;text-transform:uppercase">ÉVÉNEMENT</th>
+      <th style="padding:8px 12px;text-align:right;font-size:10px;font-weight:700;color:var(--muted);letter-spacing:.05em;text-transform:uppercase;width:72px">RÉEL</th>
+      <th style="padding:8px 12px;text-align:right;font-size:10px;font-weight:700;color:var(--muted);letter-spacing:.05em;text-transform:uppercase;width:72px">PRÉVU</th>
+      <th style="padding:8px 12px;text-align:right;font-size:10px;font-weight:700;color:var(--muted);letter-spacing:.05em;text-transform:uppercase;width:72px">PRÉC.</th>
+    </tr></thead><tbody>`;
+
+    for (const dateStr of sortedDates) {
+      const d = new Date(dateStr + 'T00:00:00Z');
+      const dLocal = new Date(dateStr); dLocal.setHours(0,0,0,0);
+      const isToday = dateStr === new Date().toISOString().split('T')[0];
+      const isPast  = dLocal < todayD;
+      const dayFmt  = d.toLocaleDateString('fr-FR', { weekday:'long', day:'numeric', month:'long', timeZone:'UTC' });
+      const capDay  = dayFmt.charAt(0).toUpperCase() + dayFmt.slice(1);
+
+      html += `<tr>
+        <td colspan="6" style="padding:9px 12px 7px;font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;
+          color:${isToday ? 'var(--accent)' : 'var(--muted)'};
+          border-top:1px solid ${isToday ? 'var(--accent)' : 'var(--border)'};
+          border-bottom:1px solid var(--border);
+          background:${isToday ? 'rgba(139,92,246,0.06)' : 'transparent'}">
+          ${capDay}${isToday ? ' <span style="font-size:9px;background:var(--accent);color:#fff;padding:1px 7px;border-radius:3px;margin-left:8px;vertical-align:middle">AUJOURD\'HUI</span>' : ''}
+        </td>
+      </tr>`;
+
+      for (const ev of groups[dateStr]) {
+        const opacity = isPast && !isToday ? '0.42' : '1';
+        const cColor  = ECO_CCY_COL[ev.country] || 'var(--muted)';
+
+        let actualColor = 'var(--text)';
+        if (ev.actual) {
+          const a = parseFloat(ev.actual), f = parseFloat(ev.forecast);
+          if (!isNaN(a) && !isNaN(f)) actualColor = a >= f ? 'var(--green)' : 'var(--red)';
+        }
+
+        html += `<tr style="border-bottom:1px solid var(--border);opacity:${opacity}">
+          <td style="padding:9px 12px;font-family:'SF Mono','Fira Code',monospace;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums">${ev._timeStr || '—'}</td>
+          <td style="padding:9px 8px">
+            <span style="display:inline-block;font-size:10px;font-weight:800;color:${cColor};letter-spacing:.05em;background:${cColor}22;padding:2px 6px;border-radius:3px">${ev.country}</span>
+          </td>
+          <td style="padding:9px 12px;font-size:13px;color:var(--text)">${ev.title}</td>
+          <td style="padding:9px 12px;text-align:right;font-family:'SF Mono','Fira Code',monospace;font-size:12px;color:${ev.actual ? actualColor : 'var(--dim)'};font-variant-numeric:tabular-nums;font-weight:${ev.actual ? '700' : '400'}">${ev.actual || '—'}</td>
+          <td style="padding:9px 12px;text-align:right;font-family:'SF Mono','Fira Code',monospace;font-size:12px;color:var(--text);font-variant-numeric:tabular-nums">${ev.forecast || '—'}</td>
+          <td style="padding:9px 12px;text-align:right;font-family:'SF Mono','Fira Code',monospace;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums">${ev.previous || '—'}</td>
+        </tr>`;
+      }
+    }
+
+    html += '</tbody></table>';
+    el.style.cssText = 'display:block;padding:0';
+    el.innerHTML = html;
+    _ecoCacheTs = Date.now();
+
+  } catch(err) {
+    el.style.cssText = 'padding:20px;display:flex;align-items:center;justify-content:center';
+    el.innerHTML = `<span class="c-muted" style="font-size:12px">Erreur de chargement — <a href="https://www.forexfactory.com/calendar" target="_blank" style="color:var(--accent)">Ouvrir ForexFactory ↗</a></span>`;
+  }
+}
+
+// ─── EXPORT / IMPORT ─────────────────────────────────────────────
+function exportData() {
+  const blob = new Blob([JSON.stringify(trades, null, 2)], { type: 'application/json' });
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement('a');
+  a.href     = url;
+  a.download = 'dashboard-trades-' + new Date().toISOString().slice(0,10) + '.json';
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function importData(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = function(ev) {
+    try {
+      const imported = JSON.parse(ev.target.result);
+      if (!Array.isArray(imported)) throw new Error('Format invalide');
+      const existingIds = new Set(trades.map(t => t.id));
+      const newTrades   = imported.filter(t => !existingIds.has(t.id));
+      trades = [...trades, ...newTrades].sort((a,b) => b.id - a.id);
+      saveTrades();
+      pushTrades(newTrades);
+      renderBT(); renderJ();
+      alert(newTrades.length + ' trade(s) importé(s).');
+    } catch(err) {
+      alert("Erreur lors de l'import : " + err.message);
+    }
+    e.target.value = '';
+  };
+  reader.readAsText(file);
+}
+
+// ─── SYNC SUPABASE ───────────────────────────────────────────────
+function saveTrades() {
+  localStorage.setItem('theo_v3', JSON.stringify(trades));
+}
+
+async function pushTrade(t) {
+  try {
+    const { error } = await sb.from('trades').upsert({ id: t.id, data: t });
+  if (error) console.warn('Supabase upsert échoué :', error.message);
+  } catch(e) { console.warn('Supabase upsert échoué :', e.message); }
+}
+
+async function pushTrades(list) {
+  if (!list.length) return;
+  try {
+    const rows = list.map(t => ({ id: t.id, data: t }));
+    const { error } = await sb.from('trades').upsert(rows);
+    if (error) console.warn('Supabase upsert (bulk) échoué :', error.message);
+  } catch(e) { console.warn('Supabase upsert (bulk) échoué :', e.message); }
+}
+
+async function deleteTradeRemote(id) {
+  try {
+    const { error } = await sb.from('trades').delete().eq('id', id);
+    if (error) console.warn('Supabase delete échoué :', error.message);
+  } catch(e) { console.warn('Supabase delete échoué :', e.message); }
+}
+
+function refreshAll() {
+  renderBT(); renderJ();
+  const activePage = document.querySelector('.page.on');
+  if (activePage && activePage.id === 'page-stats')    renderStats();
+  if (activePage && activePage.id === 'page-calendar') renderCal();
+}
+
+async function syncFromRemote() {
+  try {
+    const { data, error } = await sb.from('trades').select('*').order('id', { ascending: true });
+    if (error) throw error;
+    trades = data.map(r => r.data);
+    localStorage.setItem('theo_v3', JSON.stringify(trades));
+    refreshAll();
+  } catch(e) {
+    console.warn('Sync Supabase �choué, utilisation des données locales :', e.message);
+  }
+}
+
+let _realtimeSub = null;
+function subscribeRealtime() {
+  if (_realtimeSub) return;
+  _realtimeSub = sb.channel('trades-changes')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'trades' }, () => {
+      syncFromRemote();
+    })
+    .subscribe();
+}
+
+async function initSync() {
+  if (trades.length) {
+    try { await pushTrades(trades); } catch(e) {}
+  }
+  await syncFromRemote();
+  await syncAccountsFromRemote();
+  if (typeof syncScalpsFromRemote === 'function') await syncScalpsFromRemote(true);
+  subscribeRealtime();
+  subscribeAccountsRealtime();
+  if (typeof subscribeScalpsRealtime === 'function') subscribeScalpsRealtime();
+}
+
+// ─── INIT ─────────────────────────────────────────────────────────
+updateTheme();
+renderAccounts();
+renderJ();
+initSync();
+</script>
+<script>
+// ─── SCALPING (onglet séparé, indépendant du reste du dashboard) ───
+let scalps = [];
+try { scalps = JSON.parse(localStorage.getItem('theo_scalp') || '[]'); } catch (e) { scalps = []; }
+let editingScalpId = null;
+let scMetric = 'rrtot';
+let scCfg = { cap: 10000, risk: 1 };
+try {
+  const c0 = JSON.parse(localStorage.getItem('theo_scalp_cfg') || 'null');
+  if (c0 && c0.cap > 0 && c0.risk > 0) scCfg = c0;
+} catch (e) {}
+function scUsd(rr) { return rr * scCfg.cap * scCfg.risk / 100; }
+function scUsdTxt(v) { return (v > 0 ? '+' : '') + Math.round(v) + ' $'; }
+function scUpdateHint() {
+  const el = document.getElementById('sc-rr-hint');
+  if (el) el.textContent = '1 R = ' + Math.round(scCfg.cap * scCfg.risk / 100) + ' $ (capital ' + scCfg.cap + ' $ × risque ' + scCfg.risk + ' %)';
+}
+function scCfgChanged() {
+  const cap = parseFloat(document.getElementById('sc-cap').value);
+  const risk = parseFloat(document.getElementById('sc-risk').value);
+  if (cap > 0) scCfg.cap = cap;
+  if (risk > 0) scCfg.risk = risk;
+  localStorage.setItem('theo_scalp_cfg', JSON.stringify(scCfg));
+  renderScalp();
+  scUpdateHint();
+}
+const SC_ENT = [
+  { k: 'ote', l: 'Zone OTE' },
+  { k: 'ob',  l: 'OB' },
+  { k: 'l07', l: '0,7 du leg' },
+  { k: 'l05', l: '0,5 du leg' }
+];
+const SC_TP = [
+  { k: 'rr2',   l: '2 RR' },
+  { k: 'lm15',  l: 'Low M15' },
+  { k: 'liq15', l: 'Liq. M15' },
+  { k: 'lm1',   l: 'Low M1' }
+];
+let scCond = { liq: true, mss: true, fvg: true, liqKZ: false, liqHTF: false };
+function scCondDefs(sens) {
+  const hl = sens === 'Achat' ? 'Low' : 'High';
+  return [
+    { k: 'liq',    n: '01', tag: 'core', label: 'Prise de liq ' + hl + ' M15', desc: 'La mèche de la prise de liquidité sert de SL' },
+    { k: 'mss',    n: '02', tag: 'core', label: 'MSS M1', desc: 'Market Structure Shift en M1 après la prise de liquidité' },
+    { k: 'fvg',    n: '03', tag: 'core', label: 'FVG laissé', desc: 'Un FVG est laissé lors du mouvement' },
+    { k: 'liqKZ',  n: '04', tag: 'opt',  label: 'Prise de liq ' + hl + ' Killzone', desc: 'Condition optionnelle, comparée en backtest' },
+    { k: 'liqHTF', n: '05', tag: 'opt',  label: 'Prise de liq ' + hl + ' HTF', desc: 'Condition optionnelle, comparée en backtest' }
+  ];
+}
+function scRenderConds() {
+  const sens = document.getElementById('sc-sens').value;
+  const defs = scCondDefs(sens);
+  const row = function (d) {
+    const on = scCond[d.k];
+    return '<div class="cond unlocked' + (on ? ' done' : '') + '" data-k="' + d.k + '" onclick="scToggleCond(this.dataset.k)">'
+      + '<div class="cond-cb">' + (on ? '✓' : '') + '</div><div class="cond-n">' + d.n + '</div>'
+      + '<div class="cond-text"><span class="cond-label">' + d.label + '</span><span class="cond-desc">' + d.desc + '</span></div>'
+      + '<span class="ctag ctag-' + d.tag + '">' + (d.tag === 'core' ? 'Core' : 'Optionnelle') + '</span></div>';
+  };
+  document.getElementById('sc-conds-core').innerHTML = defs.filter(function (d) { return d.tag === 'core'; }).map(row).join('');
+  document.getElementById('sc-conds-opt').innerHTML = defs.filter(function (d) { return d.tag === 'opt'; }).map(row).join('');
+}
+function scToggleCond(k) { scCond[k] = !scCond[k]; scRenderConds(); }
+function scTpLabel(tp, sens) { return sens === 'Achat' ? tp.l.replace('Low', 'High') : tp.l; }
+function scEsc(x) {
+  return String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function saveScalps() { localStorage.setItem('theo_scalp', JSON.stringify(scalps)); }
+function scNum(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const n = parseFloat(String(v).replace(',', '.'));
+  return isNaN(n) ? null : n;
+}
+function scCellId(e, t) { return 'sc-' + e + '-' + t; }
+
+function buildScalpMatrixInputs() {
+  const host = document.getElementById('sc-matrix');
+  if (!host || host.dataset.built) return;
+  host.dataset.built = '1';
+  let h = '';
+  SC_ENT.forEach(function (e) {
+    h += '<div class="sc-ent"><div class="sc-ent-head"><span class="sc-ent-name">' + e.l + (e.k === 'ob' ? ' (si présent)' : '') + '</span>'
+      + '<select class="fs sc-ent-sel" id="sc-sel-' + e.k + '" data-e="' + e.k + '" onchange="scEntChanged(this.dataset.e)">'
+      + '<option value="">Non touchée</option>'
+      + '<option value="sl">Touchée, SL pris directement</option>'
+      + '<option value="be">Touchée, sortie à BE</option>'
+      + '<option value="tp">Touchée, TP atteints</option></select></div>'
+      + '<div class="sc-chips" id="sc-chips-' + e.k + '" style="display:none"><div class="sc-chips-lbl">Touche les TP atteints et entre le RR obtenu :</div><div class="sc-chips-row">';
+    SC_TP.forEach(function (t) {
+      h += '<div class="sc-chip" id="sc-chip-' + e.k + '-' + t.k + '" data-e="' + e.k + '" data-t="' + t.k + '" onclick="scToggleTp(this.dataset.e, this.dataset.t)">'
+        + '<span class="sc-chip-l" id="sc-hd-' + e.k + '-' + t.k + '">' + t.l + '</span>'
+        + '<input type="number" step="any" class="sc-chip-rr" id="' + scCellId(e.k, t.k) + '" placeholder="RR" onclick="event.stopPropagation()"></div>';
+    });
+    h += '</div></div></div>';
+  });
+  host.innerHTML = h;
+}
+function scEntChanged(e) {
+  const v = document.getElementById('sc-sel-' + e).value;
+  document.getElementById('sc-chips-' + e).style.display = v === 'tp' ? 'block' : 'none';
+}
+function scToggleTp(e, t) {
+  const chip = document.getElementById('sc-chip-' + e + '-' + t);
+  const on = !chip.classList.contains('on');
+  chip.classList.toggle('on', on);
+  const inp = document.getElementById(scCellId(e, t));
+  if (on) {
+    if (t === 'rr2' && inp.value === '') inp.value = 2;
+    setTimeout(function () { if (inp.value === '') inp.focus(); }, 0);
+  } else {
+    inp.value = '';
+  }
+}
+function scSetEntryUI(e, vals) {
+  const arr = SC_TP.map(function (t) { return vals ? vals[t.k] : null; });
+  const nn = arr.filter(function (v) { return v !== null && v !== undefined; });
+  let mode = '';
+  if (nn.length) {
+    if (nn.every(function (v) { return v === -1; })) mode = 'sl';
+    else if (nn.every(function (v) { return v === 0; })) mode = 'be';
+    else mode = 'tp';
+  }
+  document.getElementById('sc-sel-' + e).value = mode;
+  SC_TP.forEach(function (t, i) {
+    const v = arr[i];
+    const active = mode === 'tp' && v !== null && v !== undefined && v > 0;
+    document.getElementById('sc-chip-' + e + '-' + t.k).classList.toggle('on', active);
+    document.getElementById(scCellId(e, t.k)).value = active ? v : '';
+  });
+  scEntChanged(e);
+}
+function scReadEntry(e) {
+  const mode = document.getElementById('sc-sel-' + e).value;
+  const out = {};
+  SC_TP.forEach(function (t) {
+    if (mode === '') out[t.k] = null;
+    else if (mode === 'sl') out[t.k] = -1;
+    else if (mode === 'be') out[t.k] = 0;
+    else if (document.getElementById('sc-chip-' + e + '-' + t.k).classList.contains('on')) out[t.k] = scNum(document.getElementById(scCellId(e, t.k)).value);
+    else out[t.k] = -1;
+  });
+  return out;
+}
+function scSensChanged() {
+  const sens = document.getElementById('sc-sens').value;
+  SC_ENT.forEach(function (e) {
+    SC_TP.forEach(function (t) {
+      const el = document.getElementById('sc-hd-' + e.k + '-' + t.k);
+      if (el) el.textContent = scTpLabel(t, sens);
+    });
+  });
+  scRenderConds();
+}
+function openScalp(id) {
+  buildScalpMatrixInputs();
+  const t = (id === undefined || id === null) ? null : scalps.find(function (x) { return x.id === id; });
+  editingScalpId = t ? t.id : null;
+  document.getElementById('sc-title').textContent = t ? 'Modifier le trade scalping' : 'Nouveau trade scalping';
+  document.getElementById('sc-date').value = t ? t.date : new Date().toISOString().split('T')[0];
+  document.getElementById('sc-actif').value = t ? t.actif : 'DAX';
+  document.getElementById('sc-sens').value = t ? t.sens : 'Vente';
+  document.getElementById('sc-heure').value = t ? (t.heure || '') : '';
+  document.getElementById('sc-session').value = t ? (t.session || '') : '';
+  scCond = {
+    liq: t ? t.liq !== false : true,
+    mss: t ? t.mss !== false : true,
+    fvg: t ? t.fvg !== false : true,
+    liqKZ: t ? t.liqKZ === true : false,
+    liqHTF: t ? t.liqHTF === true : false
+  };
+  SC_ENT.forEach(function (e) { scSetEntryUI(e.k, (t && t.m) ? t.m[e.k] : null); });
+  document.getElementById('sc-ss15').value = t ? (t.ssM15 || '') : '';
+  document.getElementById('sc-ss1').value = t ? (t.ssM1 || '') : '';
+  document.getElementById('sc-com').value = t ? (t.com || '') : '';
+  scSensChanged();
+  scUpdateHint();
+  document.getElementById('m-scalp').classList.add('on');
+}
+function closeScalp() {
+  document.getElementById('m-scalp').classList.remove('on');
+  editingScalpId = null;
+}
+function saveScalp() {
+  const date = document.getElementById('sc-date').value;
+  if (!date) { alert("La date est obligatoire."); return; }
+  const m = {};
+  let filled = 0;
+  let missing = '';
+  SC_ENT.forEach(function (e) {
+    m[e.k] = scReadEntry(e.k);
+    SC_TP.forEach(function (tp) {
+      const v = m[e.k][tp.k];
+      if (v !== null) filled++;
+      else if (!missing && document.getElementById('sc-sel-' + e.k).value === 'tp') missing = e.l + ' / ' + tp.l;
+    });
+  });
+  if (missing) { alert("RR manquant pour : " + missing); return; }
+    if (!filled && !confirm("Aucun RR renseigné dans la matrice. Enregistrer quand même ?")) return;
+  const isEdit = editingScalpId !== null;
+  const id = isEdit ? editingScalpId : (scalps.length ? Math.max.apply(null, scalps.map(function (x) { return x.id; })) + 1 : 1);
+  const t = {
+    id: id,
+    date: date,
+    actif: document.getElementById('sc-actif').value,
+    sens: document.getElementById('sc-sens').value,
+    heure: document.getElementById('sc-heure').value,
+    session: document.getElementById('sc-session').value,
+    liq: scCond.liq,
+    mss: scCond.mss,
+    fvg: scCond.fvg,
+    liqKZ: scCond.liqKZ,
+    liqHTF: scCond.liqHTF,
+    m: m,
+    ssM15: document.getElementById('sc-ss15').value,
+    ssM1: document.getElementById('sc-ss1').value,
+    com: document.getElementById('sc-com').value
+  };
+  const idx = scalps.findIndex(function (x) { return x.id === id; });
+  if (idx !== -1) scalps[idx] = t; else scalps.push(t);
+  saveScalps();
+  pushScalp(t);
+  closeScalp();
+  renderScalp();
+}
+function delScalp(id) {
+  if (!confirm("Supprimer ce trade scalping ?")) return;
+  scalps = scalps.filter(function (x) { return x.id !== id; });
+  saveScalps();
+  deleteScalpRemote(id);
+  renderScalp();
+}
+function exportScalps() {
+  const blob = new Blob([JSON.stringify(scalps, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'scalping-' + new Date().toISOString().split('T')[0] + '.json';
+  a.click();
+}
+
+// ── Calculs ──
+function scAgg(vals) {
+  const n = vals.length;
+  if (!n) return null;
+  let tot = 0, pw = 0, pl = 0, w = 0, l = 0;
+  vals.forEach(function (v) {
+    tot += v;
+    if (v > 0) { w++; pw += v; } else if (v < 0) { l++; pl += -v; }
+  });
+  return { n: n, w: w, l: l, be: n - w - l, tot: tot, avg: tot / n, wr: w / n * 100, pf: pl > 0 ? pw / pl : (pw > 0 ? Infinity : 0) };
+}
+function scFiltered() {
+  const fa = document.getElementById('sc-f-actif');
+  const fs = document.getElementById('sc-f-sens');
+  const ff = document.getElementById('sc-f-fvg');
+  return scalps.filter(function (t) {
+    if (fa && fa.value && t.actif !== fa.value) return false;
+    if (fs && fs.value && t.sens !== fs.value) return false;
+    if (ff && ff.value === 'oui' && t.fvg === false) return false;
+    if (ff && ff.value === 'non' && t.fvg !== false) return false;
+    const fk = document.getElementById('sc-f-kz');
+    const fh = document.getElementById('sc-f-htf');
+    if (fk && fk.value === 'oui' && !t.liqKZ) return false;
+    if (fk && fk.value === 'non' && t.liqKZ) return false;
+    if (fh && fh.value === 'oui' && !t.liqHTF) return false;
+    if (fh && fh.value === 'non' && t.liqHTF) return false;
+    const fse = document.getElementById('sc-f-sess');
+    if (fse && fse.value) {
+      const ts = t.session || '';
+      if (fse.value === 'none' ? ts !== '' : ts !== fse.value) return false;
+    }
+    return true;
+  });
+}
+function scCombos(list) {
+  const out = [];
+  SC_ENT.forEach(function (e) {
+    SC_TP.forEach(function (tp) {
+      const vals = [];
+      list.forEach(function (t) {
+        const v = (t.m && t.m[e.k]) ? t.m[e.k][tp.k] : null;
+        if (v !== null && v !== undefined) vals.push(v);
+      });
+      out.push({ e: e, tp: tp, a: scAgg(vals) });
+    });
+  });
+  return out;
+}
+function scMetricVal(a) {
+  if (!a) return null;
+  if (scMetric === 'usd') return scUsd(a.tot);
+  if (scMetric === 'rrmoy') return a.avg;
+  if (scMetric === 'wr') return a.wr;
+  if (scMetric === 'pf') return Math.min(a.pf, 1e9);
+  return a.tot;
+}
+function scR2(v) { return Math.round(v * 100) / 100; }
+function scFmt(v) {
+  if (v === null) return '—';
+  if (scMetric === 'usd') return scUsdTxt(v);
+  if (scMetric === 'wr') return Math.round(v) + ' %';
+  if (scMetric === 'pf') return v >= 1e9 ? '∞' : String(scR2(v));
+  return (v > 0 ? '+' : '') + scR2(v) + ' R';
+}
+function scColor(v) {
+  if (v === null) return 'var(--muted)';
+  if (scMetric === 'wr') return 'var(--text)';
+  if (scMetric === 'pf') return v >= 1 ? 'var(--green)' : 'var(--red)';
+  return v > 0 ? 'var(--green)' : (v < 0 ? 'var(--red)' : 'var(--muted)');
+}
+function setScMetric(m) { scMetric = m; renderScalp(); }
+function scRRTxt(v) { return (v > 0 ? '+' : '') + scR2(v) + ' R'; }
+function scRRCol(v) { return v > 0 ? 'var(--green)' : (v < 0 ? 'var(--red)' : 'var(--muted)'); }
+
+// ── Affichage ──
+function renderScalp() {
+  const page = document.getElementById('page-scalp');
+  if (!page) return;
+  const list = scFiltered();
+  const combos = scCombos(list);
+  const capEl = document.getElementById('sc-cap');
+  const riskEl = document.getElementById('sc-risk');
+  if (capEl && document.activeElement !== capEl) capEl.value = scCfg.cap;
+  if (riskEl && document.activeElement !== riskEl) riskEl.value = scCfg.risk;
+  const fs = document.getElementById('sc-f-sens');
+  const sensF = fs ? fs.value : '';
+  const tpHead = function (tp) { return scTpLabel(tp, sensF); };
+  const pills = [['rrtot', 'RR total'], ['rrmoy', 'RR moyen'], ['wr', 'Win rate'], ['pf', 'Profit factor'], ['usd', 'Gain $']];
+  let metricName = 'RR total';
+  document.getElementById('sc-metric-pills').innerHTML = pills.map(function (p) {
+    if (scMetric === p[0]) metricName = p[1];
+    return '<button class="btn btn-sm ' + (scMetric === p[0] ? 'btn-primary' : 'btn-ghost') + '" data-m="' + p[0] + '" onclick="setScMetric(this.dataset.m)">' + p[1] + '</button>';
+  }).join('');
+
+  let best = null;
+  combos.forEach(function (c) {
+    if (!c.a) return;
+    if (best === null || scMetricVal(c.a) > scMetricVal(best.a)) best = c;
+  });
+
+  const stat = function (val, lbl, color) {
+    return '<div class="stat-box"><div class="stat-val mono"' + (color ? ' style="color:' + color + '"' : '') + '>' + val + '</div><div class="stat-lbl">' + lbl + '</div></div>';
+  };
+  document.getElementById('sc-summary').innerHTML =
+    stat(list.length, 'Trades', '') +
+    stat('<span style="font-size:13px">' + (best ? best.e.l + ' + ' + tpHead(best.tp) : '—') + '</span>', 'Meilleure combinaison (' + metricName + ')', '') +
+    stat(best ? scRRTxt(best.a.tot) + ' <span style="font-size:11px">(' + scUsdTxt(scUsd(best.a.tot)) + ')</span>' : '—', 'RR total (meilleure)', best ? scRRCol(best.a.tot) : '') +
+    stat(best ? Math.round(best.a.wr) + ' %' : '—', 'Win rate (meilleure)', '');
+
+  let h = '<table class="sc-grid"><thead><tr><th></th>';
+  SC_TP.forEach(function (tp) { h += '<th>' + tpHead(tp) + '</th>'; });
+  h += '</tr></thead><tbody>';
+  SC_ENT.forEach(function (e, ei) {
+    h += '<tr><td class="sc-rowlbl">' + e.l + '</td>';
+    SC_TP.forEach(function (tp, ti) {
+      const c = combos[ei * SC_TP.length + ti];
+      if (!c.a) { h += '<td><div class="sc-cell sc-empty">—</div></td>'; return; }
+      const v = scMetricVal(c.a);
+      const col = scColor(v);
+      h += '<td><div class="sc-cell' + (c === best ? ' sc-best' : '') + '" style="border-left:3px solid ' + col + '">'
+        + '<div class="mono sc-main" style="color:' + col + '">' + scFmt(v) + (c === best ? ' ★' : '') + '</div>'
+        + '<div class="sc-sub">' + c.a.n + ' trade' + (c.a.n > 1 ? 's' : '') + ' · WR ' + Math.round(c.a.wr) + ' %</div><div class="sc-sub">' + (scMetric === 'usd' ? scRRTxt(c.a.tot) : scUsdTxt(scUsd(c.a.tot))) + '</div></div></td>';
+    });
+    h += '</tr>';
+  });
+  h += '</tbody></table>';
+  document.getElementById('sc-matrix-view').innerHTML = list.length ? h : '<div class="c-muted" style="padding:16px;text-align:center">Aucun trade à analyser</div>';
+
+  const ranked = combos.filter(function (c) { return c.a; }).sort(function (x, y) { return scMetricVal(y.a) - scMetricVal(x.a); });
+  document.getElementById('tbody-sc-rank').innerHTML = ranked.length ? ranked.map(function (c, i) {
+    const a = c.a;
+    return '<tr><td class="mono">' + (i + 1) + '</td><td>' + c.e.l + '</td><td>' + tpHead(c.tp) + '</td><td class="mono">' + a.n + '</td>'
+      + '<td class="mono">' + a.w + ' / ' + a.l + ' / ' + a.be + '</td><td class="mono">' + Math.round(a.wr) + ' %</td>'
+      + '<td class="mono" style="color:' + scRRCol(a.tot) + ';font-weight:800">' + scRRTxt(a.tot) + '</td>'
+      + '<td class="mono" style="color:' + scRRCol(a.avg) + '">' + scRRTxt(a.avg) + '</td>'
+      + '<td class="mono" style="color:' + scRRCol(a.tot) + ';font-weight:700">' + scUsdTxt(scUsd(a.tot)) + '</td>'
+      + '<td class="mono">' + (a.pf === Infinity ? '∞' : scR2(a.pf)) + '</td></tr>';
+  }).join('') : '<tr><td colspan="10" class="c-muted" style="text-align:center;padding:14px">Aucune donnée</td></tr>';
+
+  const rows = scalps.slice().sort(function (x, y) { return (y.date + String(y.id).padStart(6, '0')).localeCompare(x.date + String(x.id).padStart(6, '0')); });
+  document.getElementById('tbody-scalp').innerHTML = rows.map(function (t) {
+    let mx = null;
+    SC_ENT.forEach(function (e) { SC_TP.forEach(function (tp) {
+      const v = (t.m && t.m[e.k]) ? t.m[e.k][tp.k] : null;
+      if (v !== null && v !== undefined && (mx === null || v > mx)) mx = v;
+    }); });
+    const conds = (t.liq === false ? '<span class="badge b-sl">sans liq</span> ' : '') + (t.mss === false ? '<span class="badge b-sl">sans MSS</span> ' : '') + (t.fvg === false ? '<span class="badge b-sl">sans FVG</span> ' : '') + (t.liqKZ ? '<span class="badge b-tp">KZ</span> ' : '') + (t.liqHTF ? '<span class="badge b-tp">HTF</span>' : '');
+    const ssl = t.ssM15 || t.ssM1;
+    const ss = ssl ? '<a href="' + scEsc(ssl) + '" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--accent);text-decoration:none;font-size:11px">Capture</a> ' : '';
+    const note = t.com ? scEsc(t.com.length > 40 ? t.com.slice(0, 40) + '…' : t.com) : '';
+    return '<tr style="cursor:pointer" onclick="openScalp(' + t.id + ')">'
+      + '<td class="mono">' + t.id + '</td><td class="mono">' + scEsc(t.date) + '</td><td>' + scEsc(t.actif) + '</td>'
+      + '<td style="font-weight:700;color:' + (t.sens === 'Achat' ? 'var(--green)' : 'var(--red)') + '">' + scEsc(t.sens) + '</td>'
+      + '<td class="mono">' + scEsc((t.session ? t.session + ' · ' : '') + (t.heure || '')) + '</td><td>' + (conds || '<span class="c-muted">complet</span>') + '</td>'
+      + '<td class="mono" style="color:' + (mx === null ? 'var(--muted)' : scRRCol(mx)) + '">' + (mx === null ? '—' : scRRTxt(mx) + ' · ' + scUsdTxt(scUsd(mx))) + '</td>'
+      + '<td style="font-size:11px;color:var(--muted)">' + ss + note + '</td>'
+      + '<td><button class="btn-icon" onclick="event.stopPropagation();delScalp(' + t.id + ')">✕</button></td></tr>';
+  }).join('');
+  document.getElementById('empty-scalp').style.display = scalps.length ? 'none' : 'block';
+}
+
+// ── Synchro Supabase (table scalp_trades) ──
+async function pushScalp(t) {
+  try {
+    const r = await sb.from('scalp_trades').upsert({ id: t.id, data: t });
+    if (r.error) console.warn('Supabase scalp upsert échoué :', r.error.message);
+  } catch (e) { console.warn('Supabase scalp upsert échoué :', e.message); }
+}
+async function deleteScalpRemote(id) {
+  try {
+    const r = await sb.from('scalp_trades').delete().eq('id', id);
+    if (r.error) console.warn('Supabase scalp delete échoué :', r.error.message);
+  } catch (e) { console.warn('Supabase scalp delete échoué :', e.message); }
+}
+async function syncScalpsFromRemote(pushLocal) {
+  try {
+    if (pushLocal && scalps.length) {
+      const r0 = await sb.from('scalp_trades').upsert(scalps.map(function (t) { return { id: t.id, data: t }; }));
+      if (r0.error) throw r0.error;
+    }
+    const r = await sb.from('scalp_trades').select('*').order('id', { ascending: true });
+    if (r.error) throw r.error;
+    scalps = r.data.map(function (row) { return row.data; });
+    saveScalps();
+    const pg = document.getElementById('page-scalp');
+    if (pg && pg.classList.contains('on')) renderScalp();
+  } catch (e) { console.warn('Sync scalping échoué (données locales conservées) :', e.message || e); }
+}
+let _scRt = null;
+function subscribeScalpsRealtime() {
+  if (_scRt) return;
+  try {
+    _scRt = sb.channel('scalp-changes')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'scalp_trades' }, function () { syncScalpsFromRemote(false); })
+      .subscribe();
+  } catch (e) { console.warn('Realtime scalping indisponible :', e.message); }
+}
+</script>
+</body>
+</html>
+:'—'}</td></tr>`).join('');
   })();
 
   const canvas  = document.getElementById('ch-rr');
