@@ -1045,12 +1045,16 @@ tr[onclick]:hover { background: var(--bg3); }
       <select class="fs" id="sc-f-sens" onchange="renderScalp()" style="width:auto"><option value="">Vente + Achat</option><option value="Vente">Ventes</option><option value="Achat">Achats</option></select>
       <select class="fs" id="sc-f-fvg" onchange="renderScalp()" style="width:auto"><option value="">FVG : tous</option><option value="oui">Avec FVG</option><option value="non">Sans FVG</option></select>
     </div>
+    <div class="flex" style="gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+      <span class="c-muted" style="font-size:11px">Capital ($)</span><input type="number" class="fi" id="sc-cap" onchange="scCfgChanged()" style="width:110px;padding:5px 8px">
+      <span class="c-muted" style="font-size:11px">Risque par trade (%)</span><input type="number" step="any" class="fi" id="sc-risk" onchange="scCfgChanged()" style="width:80px;padding:5px 8px">
+    </div>
     <div class="scroll" id="sc-matrix-view"></div>
     <div class="c-muted" style="font-size:10px;margin-top:8px">Chaque case regroupe tous les trades où cette combinaison a été renseignée. ★ = meilleure combinaison selon la métrique choisie.</div>
   </div>
   <div class="card" style="margin-bottom:16px">
     <div class="label" style="margin-bottom:10px">Classement des combinaisons</div>
-    <div class="scroll"><table><thead><tr><th>#</th><th>Entrée</th><th>TP</th><th>Trades</th><th>W / L / BE</th><th>Win rate</th><th>RR total</th><th>RR moyen</th><th>PF</th></tr></thead><tbody id="tbody-sc-rank"></tbody></table></div>
+    <div class="scroll"><table><thead><tr><th>#</th><th>Entrée</th><th>TP</th><th>Trades</th><th>W / L / BE</th><th>Win rate</th><th>RR total</th><th>RR moyen</th><th>Gain $</th><th>PF</th></tr></thead><tbody id="tbody-sc-rank"></tbody></table></div>
   </div>
   <div class="card">
     <div class="label" style="margin-bottom:10px">Trades scalping</div>
@@ -1317,6 +1321,7 @@ tr[onclick]:hover { background: var(--bg3); }
     <div class="fg"><label class="fl">RR par combinaison (Entrée × TP)</label>
       <div id="sc-matrix"></div>
       <div class="c-muted" style="font-size:10px;margin-top:6px">Laisse vide si l'entrée n'a pas été touchée (ou OB absent). Entre -1 si le SL a été touché, ou le RR obtenu si le TP a été atteint. Le bouton SL met toute la ligne à -1, le bouton ✕ la vide.</div>
+      <div class="c-muted" id="sc-rr-hint" style="font-size:10px;margin-top:4px"></div>
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
       <div class="fg"><label class="fl">Screenshot M15</label><input type="url" class="fi" id="sc-ss15" placeholder="https://tradingview.com/x/..."></div>
@@ -3187,6 +3192,26 @@ let scalps = [];
 try { scalps = JSON.parse(localStorage.getItem('theo_scalp') || '[]'); } catch (e) { scalps = []; }
 let editingScalpId = null;
 let scMetric = 'rrtot';
+let scCfg = { cap: 10000, risk: 1 };
+try {
+  const c0 = JSON.parse(localStorage.getItem('theo_scalp_cfg') || 'null');
+  if (c0 && c0.cap > 0 && c0.risk > 0) scCfg = c0;
+} catch (e) {}
+function scUsd(rr) { return rr * scCfg.cap * scCfg.risk / 100; }
+function scUsdTxt(v) { return (v > 0 ? '+' : '') + Math.round(v) + ' $'; }
+function scUpdateHint() {
+  const el = document.getElementById('sc-rr-hint');
+  if (el) el.textContent = '1 R = ' + Math.round(scCfg.cap * scCfg.risk / 100) + ' $ (capital ' + scCfg.cap + ' $ × risque ' + scCfg.risk + ' %)';
+}
+function scCfgChanged() {
+  const cap = parseFloat(document.getElementById('sc-cap').value);
+  const risk = parseFloat(document.getElementById('sc-risk').value);
+  if (cap > 0) scCfg.cap = cap;
+  if (risk > 0) scCfg.risk = risk;
+  localStorage.setItem('theo_scalp_cfg', JSON.stringify(scCfg));
+  renderScalp();
+  scUpdateHint();
+}
 const SC_ENT = [
   { k: 'ote', l: 'Zone OTE' },
   { k: 'ob',  l: 'OB' },
@@ -3263,6 +3288,7 @@ function openScalp(id) {
   document.getElementById('sc-ss1').value = t ? (t.ssM1 || '') : '';
   document.getElementById('sc-com').value = t ? (t.com || '') : '';
   scSensChanged();
+  scUpdateHint();
   document.getElementById('m-scalp').classList.add('on');
 }
 function closeScalp() {
@@ -3360,6 +3386,7 @@ function scCombos(list) {
 }
 function scMetricVal(a) {
   if (!a) return null;
+  if (scMetric === 'usd') return scUsd(a.tot);
   if (scMetric === 'rrmoy') return a.avg;
   if (scMetric === 'wr') return a.wr;
   if (scMetric === 'pf') return Math.min(a.pf, 1e9);
@@ -3368,6 +3395,7 @@ function scMetricVal(a) {
 function scR2(v) { return Math.round(v * 100) / 100; }
 function scFmt(v) {
   if (v === null) return '—';
+  if (scMetric === 'usd') return scUsdTxt(v);
   if (scMetric === 'wr') return Math.round(v) + ' %';
   if (scMetric === 'pf') return v >= 1e9 ? '∞' : String(scR2(v));
   return (v > 0 ? '+' : '') + scR2(v) + ' R';
@@ -3388,10 +3416,14 @@ function renderScalp() {
   if (!page) return;
   const list = scFiltered();
   const combos = scCombos(list);
+  const capEl = document.getElementById('sc-cap');
+  const riskEl = document.getElementById('sc-risk');
+  if (capEl && document.activeElement !== capEl) capEl.value = scCfg.cap;
+  if (riskEl && document.activeElement !== riskEl) riskEl.value = scCfg.risk;
   const fs = document.getElementById('sc-f-sens');
   const sensF = fs ? fs.value : '';
   const tpHead = function (tp) { return scTpLabel(tp, sensF); };
-  const pills = [['rrtot', 'RR total'], ['rrmoy', 'RR moyen'], ['wr', 'Win rate'], ['pf', 'Profit factor']];
+  const pills = [['rrtot', 'RR total'], ['rrmoy', 'RR moyen'], ['wr', 'Win rate'], ['pf', 'Profit factor'], ['usd', 'Gain $']];
   let metricName = 'RR total';
   document.getElementById('sc-metric-pills').innerHTML = pills.map(function (p) {
     if (scMetric === p[0]) metricName = p[1];
@@ -3410,7 +3442,7 @@ function renderScalp() {
   document.getElementById('sc-summary').innerHTML =
     stat(list.length, 'Trades', '') +
     stat('<span style="font-size:13px">' + (best ? best.e.l + ' + ' + tpHead(best.tp) : '—') + '</span>', 'Meilleure combinaison (' + metricName + ')', '') +
-    stat(best ? scRRTxt(best.a.tot) : '—', 'RR total (meilleure)', best ? scRRCol(best.a.tot) : '') +
+    stat(best ? scRRTxt(best.a.tot) + ' <span style="font-size:11px">(' + scUsdTxt(scUsd(best.a.tot)) + ')</span>' : '—', 'RR total (meilleure)', best ? scRRCol(best.a.tot) : '') +
     stat(best ? Math.round(best.a.wr) + ' %' : '—', 'Win rate (meilleure)', '');
 
   let h = '<table class="sc-grid"><thead><tr><th></th>';
@@ -3425,7 +3457,7 @@ function renderScalp() {
       const col = scColor(v);
       h += '<td><div class="sc-cell' + (c === best ? ' sc-best' : '') + '" style="border-left:3px solid ' + col + '">'
         + '<div class="mono sc-main" style="color:' + col + '">' + scFmt(v) + (c === best ? ' ★' : '') + '</div>'
-        + '<div class="sc-sub">' + c.a.n + ' trade' + (c.a.n > 1 ? 's' : '') + ' · WR ' + Math.round(c.a.wr) + ' %</div></div></td>';
+        + '<div class="sc-sub">' + c.a.n + ' trade' + (c.a.n > 1 ? 's' : '') + ' · WR ' + Math.round(c.a.wr) + ' %</div><div class="sc-sub">' + (scMetric === 'usd' ? scRRTxt(c.a.tot) : scUsdTxt(scUsd(c.a.tot))) + '</div></div></td>';
     });
     h += '</tr>';
   });
@@ -3439,8 +3471,9 @@ function renderScalp() {
       + '<td class="mono">' + a.w + ' / ' + a.l + ' / ' + a.be + '</td><td class="mono">' + Math.round(a.wr) + ' %</td>'
       + '<td class="mono" style="color:' + scRRCol(a.tot) + ';font-weight:800">' + scRRTxt(a.tot) + '</td>'
       + '<td class="mono" style="color:' + scRRCol(a.avg) + '">' + scRRTxt(a.avg) + '</td>'
+      + '<td class="mono" style="color:' + scRRCol(a.tot) + ';font-weight:700">' + scUsdTxt(scUsd(a.tot)) + '</td>'
       + '<td class="mono">' + (a.pf === Infinity ? '∞' : scR2(a.pf)) + '</td></tr>';
-  }).join('') : '<tr><td colspan="9" class="c-muted" style="text-align:center;padding:14px">Aucune donnée</td></tr>';
+  }).join('') : '<tr><td colspan="10" class="c-muted" style="text-align:center;padding:14px">Aucune donnée</td></tr>';
 
   const rows = scalps.slice().sort(function (x, y) { return (y.date + String(y.id).padStart(6, '0')).localeCompare(x.date + String(x.id).padStart(6, '0')); });
   document.getElementById('tbody-scalp').innerHTML = rows.map(function (t) {
@@ -3457,7 +3490,7 @@ function renderScalp() {
       + '<td class="mono">' + t.id + '</td><td class="mono">' + scEsc(t.date) + '</td><td>' + scEsc(t.actif) + '</td>'
       + '<td style="font-weight:700;color:' + (t.sens === 'Achat' ? 'var(--green)' : 'var(--red)') + '">' + scEsc(t.sens) + '</td>'
       + '<td class="mono">' + scEsc(t.heure || '') + '</td><td>' + (conds || '<span class="c-muted">complet</span>') + '</td>'
-      + '<td class="mono" style="color:' + (mx === null ? 'var(--muted)' : scRRCol(mx)) + '">' + (mx === null ? '—' : scRRTxt(mx)) + '</td>'
+      + '<td class="mono" style="color:' + (mx === null ? 'var(--muted)' : scRRCol(mx)) + '">' + (mx === null ? '—' : scRRTxt(mx) + ' · ' + scUsdTxt(scUsd(mx))) + '</td>'
       + '<td style="font-size:11px;color:var(--muted)">' + ss + note + '</td>'
       + '<td><button class="btn-icon" onclick="event.stopPropagation();delScalp(' + t.id + ')">✕</button></td></tr>';
   }).join('');
