@@ -1128,6 +1128,12 @@ tr[onclick]:hover { background: var(--bg3); }
   </div>
 
   <div class="card mt">
+    <div class="label" style="margin-bottom:12px">Par Session <span class="c-muted" style="font-size:11px;font-weight:400">— meilleure session en vert</span></div>
+    <table><thead><tr><th>Session</th><th>N</th><th>WR</th><th>RR moy</th><th>RR cum</th></tr></thead>
+    <tbody id="s-sess"></tbody></table>
+  </div>
+
+  <div class="card mt">
     <div class="label" style="margin-bottom:14px">Courbe RR Cumulé</div>
     <canvas id="ch-rr" height="160"></canvas>
     <div class="empty" id="ch-empty" style="padding:32px">
@@ -2141,6 +2147,13 @@ function renderStats() {
       <td class="mono">${sv.rrMoy}R</td>
     </tr>`;
   }).join('');
+
+  (function(){
+    const SS = [['London','Londres'],['NY','New York'],['Asian','Asiatique'],['','Aucune']];
+    const rows = SS.map(p => { const t = list.filter(x => (x.kz || '') === p[0]); return {n:p[1], sv:cs(t)}; });
+    const best = rows.filter(r => r.sv.total >= 1).sort((a,b) => b.sv.rrMoy - a.sv.rrMoy)[0];
+    document.getElementById('s-sess').innerHTML = rows.map(r => `<tr><td class="fw7">${r.n}${best && r === best ? ' <span class="c-green">★</span>' : ''}</td><td class="mono">${r.sv.total}</td><td class="${r.sv.total?'c-green':'c-muted'} mono">${r.sv.wr}</td><td class="mono">${r.sv.rrMoy}R</td><td class="${r.sv.rrCum>=0?'c-green':'c-red'} mono">${r.sv.rrCum>0?'+':''}${r.sv.rrCum}R</td></tr>`).join('');
+  })();
 
   const canvas  = document.getElementById('ch-rr');
   const chEmpty = document.getElementById('ch-empty');
