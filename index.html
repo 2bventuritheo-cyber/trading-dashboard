@@ -1044,6 +1044,8 @@ tr[onclick]:hover { background: var(--bg3); }
       <select class="fs" id="sc-f-actif" onchange="renderScalp()" style="width:auto"><option value="">Tous les actifs</option><option value="DJ30">DJ30</option><option value="NAS100">NAS100</option><option value="SP500">SP500</option><option value="DAX">DAX</option></select>
       <select class="fs" id="sc-f-sens" onchange="renderScalp()" style="width:auto"><option value="">Vente + Achat</option><option value="Vente">Ventes</option><option value="Achat">Achats</option></select>
       <select class="fs" id="sc-f-fvg" onchange="renderScalp()" style="width:auto"><option value="">FVG : tous</option><option value="oui">Avec FVG</option><option value="non">Sans FVG</option></select>
+      <select class="fs" id="sc-f-kz" onchange="renderScalp()" style="width:auto"><option value="">Liq Killzone : tous</option><option value="oui">Avec liq Killzone</option><option value="non">Sans liq Killzone</option></select>
+      <select class="fs" id="sc-f-htf" onchange="renderScalp()" style="width:auto"><option value="">Liq HTF : tous</option><option value="oui">Avec liq HTF</option><option value="non">Sans liq HTF</option></select>
     </div>
     <div class="flex" style="gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
       <span class="c-muted" style="font-size:11px">Capital ($)</span><input type="number" class="fi" id="sc-cap" onchange="scCfgChanged()" style="width:110px;padding:5px 8px">
@@ -1311,12 +1313,10 @@ tr[onclick]:hover { background: var(--bg3); }
       </div>
       <div class="fg"><label class="fl">Heure</label><input type="time" class="fi" id="sc-heure"></div>
     </div>
-    <div class="fg" style="margin-top:4px"><label class="fl">Conditions du setup</label>
-      <div class="flex" style="gap:16px;flex-wrap:wrap">
-        <label class="sc-chk"><input type="checkbox" id="sc-liq" checked><span id="sc-lbl-liq">Prise de liq High M15</span></label>
-        <label class="sc-chk"><input type="checkbox" id="sc-mss" checked><span>MSS M1</span></label>
-        <label class="sc-chk"><input type="checkbox" id="sc-fvg" checked><span>FVG laissé</span></label>
-      </div>
+    <div class="fg" style="margin-top:4px"><label class="fl">Conditions obligatoires</label>
+      <div class="conds" id="sc-conds-core"></div>
+      <label class="fl" style="margin-top:14px;display:block">Conditions optionnelles</label>
+      <div class="conds" id="sc-conds-opt"></div>
     </div>
     <div class="fg"><label class="fl">RR par combinaison (Entrée × TP)</label>
       <div id="sc-matrix"></div>
@@ -3224,6 +3224,31 @@ const SC_TP = [
   { k: 'liq15', l: 'Liq. M15' },
   { k: 'lm1',   l: 'Low M1' }
 ];
+let scCond = { liq: true, mss: true, fvg: true, liqKZ: false, liqHTF: false };
+function scCondDefs(sens) {
+  const hl = sens === 'Achat' ? 'Low' : 'High';
+  return [
+    { k: 'liq',    n: '01', tag: 'core', label: 'Prise de liq ' + hl + ' M15', desc: 'La mèche de la prise de liquidité sert de SL' },
+    { k: 'mss',    n: '02', tag: 'core', label: 'MSS M1', desc: 'Market Structure Shift en M1 après la prise de liquidité' },
+    { k: 'fvg',    n: '03', tag: 'core', label: 'FVG laissé', desc: 'Un FVG est laissé lors du mouvement' },
+    { k: 'liqKZ',  n: '04', tag: 'opt',  label: 'Prise de liq ' + hl + ' Killzone', desc: 'Condition optionnelle, comparée en backtest' },
+    { k: 'liqHTF', n: '05', tag: 'opt',  label: 'Prise de liq ' + hl + ' HTF', desc: 'Condition optionnelle, comparée en backtest' }
+  ];
+}
+function scRenderConds() {
+  const sens = document.getElementById('sc-sens').value;
+  const defs = scCondDefs(sens);
+  const row = function (d) {
+    const on = scCond[d.k];
+    return '<div class="cond unlocked' + (on ? ' done' : '') + '" data-k="' + d.k + '" onclick="scToggleCond(this.dataset.k)">'
+      + '<div class="cond-cb">' + (on ? '✓' : '') + '</div><div class="cond-n">' + d.n + '</div>'
+      + '<div class="cond-text"><span class="cond-label">' + d.label + '</span><span class="cond-desc">' + d.desc + '</span></div>'
+      + '<span class="ctag ctag-' + d.tag + '">' + (d.tag === 'core' ? 'Core' : 'Optionnelle') + '</span></div>';
+  };
+  document.getElementById('sc-conds-core').innerHTML = defs.filter(function (d) { return d.tag === 'core'; }).map(row).join('');
+  document.getElementById('sc-conds-opt').innerHTML = defs.filter(function (d) { return d.tag === 'opt'; }).map(row).join('');
+}
+function scToggleCond(k) { scCond[k] = !scCond[k]; scRenderConds(); }
 function scTpLabel(tp, sens) { return sens === 'Achat' ? tp.l.replace('Low', 'High') : tp.l; }
 function scEsc(x) {
   return String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -3264,7 +3289,7 @@ function scSensChanged() {
     const el = document.getElementById('sc-hd-' + t.k);
     if (el) el.textContent = scTpLabel(t, sens);
   });
-  document.getElementById('sc-lbl-liq').textContent = sens === 'Achat' ? 'Prise de liq Low M15' : 'Prise de liq High M15';
+  scRenderConds();
 }
 function openScalp(id) {
   buildScalpMatrixInputs();
@@ -3275,9 +3300,13 @@ function openScalp(id) {
   document.getElementById('sc-actif').value = t ? t.actif : 'DAX';
   document.getElementById('sc-sens').value = t ? t.sens : 'Vente';
   document.getElementById('sc-heure').value = t ? (t.heure || '') : '';
-  document.getElementById('sc-liq').checked = t ? t.liq !== false : true;
-  document.getElementById('sc-mss').checked = t ? t.mss !== false : true;
-  document.getElementById('sc-fvg').checked = t ? t.fvg !== false : true;
+  scCond = {
+    liq: t ? t.liq !== false : true,
+    mss: t ? t.mss !== false : true,
+    fvg: t ? t.fvg !== false : true,
+    liqKZ: t ? t.liqKZ === true : false,
+    liqHTF: t ? t.liqHTF === true : false
+  };
   SC_ENT.forEach(function (e) {
     SC_TP.forEach(function (tp) {
       const v = (t && t.m && t.m[e.k]) ? t.m[e.k][tp.k] : null;
@@ -3317,9 +3346,11 @@ function saveScalp() {
     actif: document.getElementById('sc-actif').value,
     sens: document.getElementById('sc-sens').value,
     heure: document.getElementById('sc-heure').value,
-    liq: document.getElementById('sc-liq').checked,
-    mss: document.getElementById('sc-mss').checked,
-    fvg: document.getElementById('sc-fvg').checked,
+    liq: scCond.liq,
+    mss: scCond.mss,
+    fvg: scCond.fvg,
+    liqKZ: scCond.liqKZ,
+    liqHTF: scCond.liqHTF,
     m: m,
     ssM15: document.getElementById('sc-ss15').value,
     ssM1: document.getElementById('sc-ss1').value,
@@ -3367,6 +3398,12 @@ function scFiltered() {
     if (fs && fs.value && t.sens !== fs.value) return false;
     if (ff && ff.value === 'oui' && t.fvg === false) return false;
     if (ff && ff.value === 'non' && t.fvg !== false) return false;
+    const fk = document.getElementById('sc-f-kz');
+    const fh = document.getElementById('sc-f-htf');
+    if (fk && fk.value === 'oui' && !t.liqKZ) return false;
+    if (fk && fk.value === 'non' && t.liqKZ) return false;
+    if (fh && fh.value === 'oui' && !t.liqHTF) return false;
+    if (fh && fh.value === 'non' && t.liqHTF) return false;
     return true;
   });
 }
@@ -3482,7 +3519,7 @@ function renderScalp() {
       const v = (t.m && t.m[e.k]) ? t.m[e.k][tp.k] : null;
       if (v !== null && v !== undefined && (mx === null || v > mx)) mx = v;
     }); });
-    const conds = (t.liq === false ? '<span class="badge b-sl">sans liq</span> ' : '') + (t.mss === false ? '<span class="badge b-sl">sans MSS</span> ' : '') + (t.fvg === false ? '<span class="badge b-sl">sans FVG</span>' : '');
+    const conds = (t.liq === false ? '<span class="badge b-sl">sans liq</span> ' : '') + (t.mss === false ? '<span class="badge b-sl">sans MSS</span> ' : '') + (t.fvg === false ? '<span class="badge b-sl">sans FVG</span> ' : '') + (t.liqKZ ? '<span class="badge b-tp">KZ</span> ' : '') + (t.liqHTF ? '<span class="badge b-tp">HTF</span>' : '');
     const ssl = t.ssM15 || t.ssM1;
     const ss = ssl ? '<a href="' + scEsc(ssl) + '" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--accent);text-decoration:none;font-size:11px">Capture</a> ' : '';
     const note = t.com ? scEsc(t.com.length > 40 ? t.com.slice(0, 40) + '…' : t.com) : '';
