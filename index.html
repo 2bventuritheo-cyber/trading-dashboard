@@ -3400,7 +3400,7 @@ function saveScalp() {
     SC_TP.forEach(function (tp) {
       const v = m[e.k][tp.k];
       if (v !== null) filled++;
-      else if (!missing) missing = e.l + ' / ' + tp.l;
+      else if (!missing && document.getElementById('sc-sel-' + e.k).value === 'tp') missing = e.l + ' / ' + tp.l;
     });
   });
   if (missing) { alert("RR manquant pour : " + missing); return; }
