@@ -1352,9 +1352,10 @@ tr[onclick]:hover { background: var(--bg3); }
       <div class="c-muted" id="sc-rr-hint" style="font-size:10px;margin-top:4px"></div>
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
-      <div class="fg"><label class="fl">Screenshot M15</label><input type="url" class="fi" id="sc-ss15" placeholder="https://tradingview.com/x/..."></div>
-      <div class="fg"><label class="fl">Screenshot M1</label><input type="url" class="fi" id="sc-ss1" placeholder="https://tradingview.com/x/..."></div>
+      <div class="fg"><label class="fl">Screenshot M15</label><input type="url" class="fi" id="sc-ss15" oninput="scPreview()" placeholder="https://tradingview.com/x/..."></div>
+      <div class="fg"><label class="fl">Screenshot M1</label><input type="url" class="fi" id="sc-ss1" oninput="scPreview()" placeholder="https://tradingview.com/x/..."></div>
     </div>
+    <div id="sc-ss-prev" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px"></div>
     <div class="fg"><label class="fl">Commentaire</label><textarea class="fta" id="sc-com" placeholder="Ce que tu retiens de ce trade..."></textarea></div>
     <div class="flex" style="justify-content:flex-end;gap:8px;margin-top:12px">
       <button class="btn btn-ghost" onclick="closeScalp()">Annuler</button>
@@ -3395,9 +3396,40 @@ function openScalp(id) {
   document.getElementById('sc-ss15').value = t ? (t.ssM15 || '') : '';
   document.getElementById('sc-ss1').value = t ? (t.ssM1 || '') : '';
   document.getElementById('sc-com').value = t ? (t.com || '') : '';
+  scPreview();
   scSensChanged();
   scUpdateHint();
   document.getElementById('m-scalp').classList.add('on');
+}
+function scImgUrl(u) {
+  u = (u || '').trim();
+  var m = u.match(/tradingview\.com\/x\/([A-Za-z0-9]+)/);
+  if (m) return 'https://s3.tradingview.com/snapshots/' + m[1].charAt(0).toLowerCase() + '/' + m[1] + '.png';
+  return u;
+}
+function scPreview() {
+  var box = document.getElementById('sc-ss-prev');
+  if (!box) return;
+  box.innerHTML = '';
+  [['sc-ss15', 'M15'], ['sc-ss1', 'M1']].forEach(function (p) {
+    var u = document.getElementById(p[0]).value.trim();
+    var d = document.createElement('div');
+    if (!u) { box.appendChild(d); return; }
+    var img = scImgUrl(u);
+    var a = document.createElement('a');
+    a.href = u; a.target = '_blank'; a.rel = 'noopener';
+    a.style.cssText = 'display:block;border:1px solid var(--border,#2a2a2a);border-radius:8px;overflow:hidden';
+    var im = document.createElement('img');
+    im.src = img; im.style.cssText = 'width:100%;display:block';
+    im.onerror = function () { a.textContent = 'Aperçu indisponible — ouvrir ' + p[1] + ' ↗'; a.style.cssText = 'display:block;padding:10px;font-size:12px'; };
+    a.appendChild(im);
+    d.appendChild(a);
+    var c = document.createElement('div');
+    c.style.cssText = 'font-size:11px;opacity:.7;margin-top:4px';
+    c.textContent = p[1] + ' — clique pour agrandir';
+    d.appendChild(c);
+    box.appendChild(d);
+  });
 }
 function closeScalp() {
   document.getElementById('m-scalp').classList.remove('on');
